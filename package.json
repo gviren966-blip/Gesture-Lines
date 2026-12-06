@@ -1,0 +1,14 @@
+{
+  "name": "gesture-lines",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Gesture Lines monorepo",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:frontend": "pnpm --dir frontend dev",
+    "dev:backend": "node scripts/dev.mjs --backend-only",
+    "lint": "pnpm --dir frontend lint",
+    "typecheck": "pnpm --dir frontend typecheck",
+    "test": "pnpm --dir frontend test"
+  }
+}

@@ -1,0 +1,92 @@
+/**
+ * Centralized configuration for Gesture Lines.
+ * Every tunable constant lives here with a comment stating its unit.
+ */
+export const CONFIG = {
+  tracking: {
+    /** count: maximum simultaneous hands tracked */
+    maxHands: 2,
+    /** probability [0, 1]: minimum confidence to detect a new hand */
+    minDetectionConfidence: 0.6,
+    /** probability [0, 1]: minimum confidence to keep tracking a hand */
+    minTrackingConfidence: 0.6,
+    /** URL: MediaPipe HandLandmarker task bundle */
+    modelUrl:
+      'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
+  },
+  pinch: {
+    /** dimensionless ratio: thumb-index tip distance / palm size to enter pinch (hysteresis low) */
+    enterRatio: 0.25,
+    /** dimensionless ratio: thumb-index tip distance / palm size to exit pinch (hysteresis high) */
+    exitRatio: 0.35,
+  },
+  smoothing: {
+    /** Hz: One Euro minimum cutoff frequency when stationary */
+    oneEuroMinCutoff: 1.5,
+    /** 1/unit: One Euro speed coefficient reducing lag during fast motion */
+    oneEuroBeta: 0.02,
+    /** Hz: One Euro cutoff frequency for velocity derivative smoothing */
+    oneEuroDCutoff: 1.0,
+    /** milliseconds per second: timestamp conversion factor */
+    msPerSecond: 1000,
+  },
+  lines: {
+    /** count: maximum active ruler lines allowed in the scene */
+    maxLines: 24,
+    /** pixels: minimum line length required to commit a stretched line */
+    minLengthPx: 40,
+    /** pixels: spacing between minor ruler ticks along a line */
+    tickSpacingPx: 18,
+    /** count: number of minor tick intervals between major ruler ticks */
+    majorTickEvery: 5,
+    /** pixels: default stroke thickness of a ruler line */
+    defaultThicknessPx: 2.5,
+  },
+  energy: {
+    /** seconds: excitation decay duration back to rest */
+    decaySeconds: 2.5,
+    /** count: polyline segments used when rendering electric arc jitter */
+    arcSegments: 14,
+    /** pixels: peak perpendicular arc displacement at full energy */
+    arcJitterPx: 10,
+  },
+  particles: {
+    /** count: maximum simultaneous spark particles in the pool */
+    maxParticles: 600,
+    /** milliseconds: lifetime of a newly emitted spark particle */
+    sparkLifeMs: 550,
+  },
+  audio: {
+    /** linear gain [0, 1]: Web Audio master output level */
+    masterGain: 0.5,
+    /** boolean flag: enable synthesized sound effects */
+    enableSfx: true,
+    /** boolean flag: enable microphone-reactive visual modulation */
+    enableMicReactive: true,
+    /** boolean flag (OPTIONAL): enable voice commands */
+    enableVoiceCommands: false,
+  },
+  math: {
+    /** dimensionless: floating-point tolerance for collinearity and zero-length guards */
+    epsilon: 1e-9,
+  },
+  theme: {
+    /** hex sRGB strings: pastel line tints cycled in order as lines are created */
+    linePalette: [
+      '#FFFFFF', // white
+      '#A8FFE4', // mint
+      '#FFB3E6', // pink
+      '#FFF7A8', // pale yellow
+      '#C9B8FF', // lavender
+      '#A8DCFF', // sky
+    ] as const,
+    /** hex sRGB string: hand skeleton bone stroke color */
+    skeletonBoneColor: '#3DDC4A',
+    /** hex sRGB string: hand skeleton joint marker color */
+    skeletonJointColor: '#E5262B',
+    /** hex sRGB string: active pinch ring highlight color */
+    pinchRingColor: '#FF6A3D',
+  },
+} as const;
+
+export type AppConfig = typeof CONFIG;
