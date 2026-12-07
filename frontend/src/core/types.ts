@@ -21,9 +21,10 @@ export interface Landmark {
 export type Hand = 'left' | 'right';
 
 /**
- * Tracked hand state derived from a video frame.
+ * Tracked hand state derived from a video frame in mirrored normalized [0, 1] display space.
  */
 export interface TrackedHand {
+  readonly id: string;
   readonly hand: Hand;
   readonly landmarks: readonly Landmark[];
   readonly thumbTip: Vec2;

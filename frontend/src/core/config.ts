@@ -10,9 +10,27 @@ export const CONFIG = {
     minDetectionConfidence: 0.6,
     /** probability [0, 1]: minimum confidence to keep tracking a hand */
     minTrackingConfidence: 0.6,
+    /** probability [0, 1]: minimum hand presence confidence across frames */
+    minPresenceConfidence: 0.6,
     /** URL: MediaPipe HandLandmarker task bundle */
     modelUrl:
       'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
+    /** URL: MediaPipe Tasks Vision WASM asset base path matching installed package version */
+    wasmBaseUrl: 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/wasm',
+    /** milliseconds: elapsed absence before resetting a hand's One Euro filters */
+    filterResetTimeoutMs: 500,
+    /** normalized [0, 1]: maximum inter-frame wrist jump to retain a hand's stable ID */
+    handMatchMaxDist: 0.25,
+    /** milliseconds: averaging window for the dev FPS readout */
+    fpsSampleWindowMs: 500,
+  },
+  camera: {
+    /** pixels: ideal webcam capture width */
+    width: 1280,
+    /** pixels: ideal webcam capture height */
+    height: 720,
+    /** string: preferred front-facing webcam constraint */
+    facingMode: 'user',
   },
   pinch: {
     /** dimensionless ratio: thumb-index tip distance / palm size to enter pinch (hysteresis low) */
@@ -55,6 +73,16 @@ export const CONFIG = {
     maxParticles: 600,
     /** milliseconds: lifetime of a newly emitted spark particle */
     sparkLifeMs: 550,
+  },
+  skeleton: {
+    /** pixels: stroke thickness for hand skeleton bones */
+    boneWidthPx: 2,
+    /** pixels: radius for hand landmark joint dots */
+    jointRadiusPx: 4,
+    /** pixels: radius for active pinch ring */
+    pinchRingRadiusPx: 12,
+    /** pixels: stroke width for active pinch ring */
+    pinchRingWidthPx: 2.5,
   },
   audio: {
     /** linear gain [0, 1]: Web Audio master output level */

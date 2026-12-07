@@ -1,0 +1,212 @@
+:root {
+  color-scheme: dark;
+  font-family:
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    sans-serif;
+  background: #0b0e14;
+  color: #f4f7fb;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+}
+
+.gl-shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 20px;
+}
+
+.gl-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  background: #141923;
+  border: 1px solid #263042;
+  border-radius: 12px;
+}
+
+.gl-brand,
+.gl-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.gl-title {
+  font-weight: 700;
+  font-size: 1.05rem;
+  letter-spacing: 0.01em;
+}
+
+.gl-status-chip {
+  font-size: 0.8rem;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid #303c52;
+  background: #1c2432;
+}
+
+.gl-status-tracking {
+  border-color: #2f8f46;
+  color: #8af59f;
+}
+
+.gl-status-loading {
+  border-color: #8a7332;
+  color: #ffe28a;
+}
+
+.gl-status-error {
+  border-color: #9e3539;
+  color: #ff9ea2;
+}
+
+.gl-fps-badge {
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: #1c2432;
+  color: #a8dcff;
+}
+
+.gl-privacy-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8rem;
+  color: #b7c2d6;
+}
+
+.gl-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #4b5565;
+  display: inline-block;
+}
+
+.gl-dot.is-on {
+  background: #3ddc4a;
+  box-shadow: 0 0 8px #3ddc4a;
+}
+
+.gl-btn {
+  cursor: pointer;
+  border: 1px solid #35435b;
+  background: #1d2636;
+  color: #f4f7fb;
+  padding: 7px 14px;
+  border-radius: 8px;
+  font-size: 0.88rem;
+  font-weight: 500;
+}
+
+.gl-btn:hover:not(:disabled) {
+  background: #273348;
+}
+
+.gl-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.gl-btn-primary {
+  background: #2659b8;
+  border-color: #3d75dd;
+}
+
+.gl-btn-primary:hover:not(:disabled) {
+  background: #3169d1;
+}
+
+.gl-btn-ghost {
+  background: transparent;
+}
+
+.gl-error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #3a161b;
+  border: 1px solid #a63d46;
+  color: #ffd5d8;
+}
+
+.gl-stage-host {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  min-height: 0;
+}
+
+.gl-stage-box {
+  position: relative;
+  width: min(100%, 1120px, calc((100vh - 120px) * var(--stage-ar, 1.7778)));
+  aspect-ratio: var(--stage-ar, 1.7778);
+  border-radius: 14px;
+  overflow: hidden;
+  background: #06080c;
+  border: 1px solid #222c3d;
+}
+
+.gl-video-mirrored {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  /* Visual-only selfie mirror: MediaPipe always processes raw frames directly. */
+  transform: scaleX(-1);
+}
+
+.gl-overlay-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.gl-empty-overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  text-align: center;
+  color: #c2cde0;
+  background: radial-gradient(circle at center, rgb(22 30 46 / 75%), rgb(6 8 12 / 90%));
+}
+
+.gl-empty-overlay p {
+  max-width: 480px;
+  line-height: 1.55;
+}
+
+.gl-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
