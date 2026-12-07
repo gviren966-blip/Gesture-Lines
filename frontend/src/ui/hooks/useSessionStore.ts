@@ -40,6 +40,14 @@ export function isBackendOfflineError(err: unknown): boolean {
   return !(err instanceof ApiError) || err.status === 0 || err.status >= 502;
 }
 
+/** Return true when an endpoint fails because no backend API is hosted (404/405/network/502+). */
+export function isApiUnavailableError(err: unknown): boolean {
+  return (
+    isBackendOfflineError(err) ||
+    (err instanceof ApiError && (err.status === 404 || err.status === 405))
+  );
+}
+
 function errorText(err: unknown, fallback: string): string {
   if (err instanceof ApiError) {
     return err.detail;
@@ -103,7 +111,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       const capabilities = await getCapabilities();
       set({ capabilities, backendOffline: false });
     } catch (err) {
-      if (isBackendOfflineError(err)) {
+      if (isApiUnavailableError(err)) {
         set({ backendOffline: true });
       }
     }
@@ -115,7 +123,7 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
       const sessions = await apiListSessions();
       set({ sessions, loadingSessions: false, backendOffline: false });
     } catch (err) {
-      const offline = isBackendOfflineError(err);
+      const offline = isApiUnavailableError(err);
       set({ loadingSessions: false, backendOffline: offline || get().backendOffline });
       if (!offline) {
         get().pushToast('error', errorText(err, 'Failed to load sessions from backend.'));

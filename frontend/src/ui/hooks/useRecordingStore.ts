@@ -10,7 +10,11 @@ import {
 } from '@/api/client';
 import { CONFIG } from '@/core/config';
 import { recordingExtensionForMime, type RecordedClip } from '@/recording/recorder';
-import { isBackendOfflineError, useSessionStore } from '@/ui/hooks/useSessionStore';
+import {
+  isApiUnavailableError,
+  isBackendOfflineError,
+  useSessionStore,
+} from '@/ui/hooks/useSessionStore';
 
 /** Recorded local preview clip plus object URL and safe download filename. */
 export interface PreviewClip {
@@ -70,7 +74,7 @@ export const useRecordingStore = create<RecordingStoreState>((set, get) => ({
       useSessionStore.getState().setBackendOffline(false);
     } catch (err) {
       set({ loadingRecordings: false });
-      if (isBackendOfflineError(err)) {
+      if (isApiUnavailableError(err)) {
         useSessionStore.getState().setBackendOffline(true);
       } else {
         useSessionStore

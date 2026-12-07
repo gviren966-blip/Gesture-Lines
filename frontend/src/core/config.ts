@@ -287,8 +287,10 @@ export const CONFIG = {
     limiterRatio: 20,
   },
   api: {
-    /** URL path prefix: proxied by Vite dev server to the FastAPI backend */
-    baseUrl: '/api',
+    /** URL path prefix: `VITE_API_URL` in hosted environments, else Vite `/api` proxy */
+    baseUrl:
+      (import.meta.env as { readonly VITE_API_URL?: string }).VITE_API_URL?.replace(/\/+$/, '') ||
+      '/api',
     /** HTTP status code: 204 No Content */
     noContentStatus: 204,
   },

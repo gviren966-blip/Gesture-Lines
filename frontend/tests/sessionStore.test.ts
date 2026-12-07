@@ -103,6 +103,14 @@ describe('useSessionStore optimistic persistence', () => {
     expect(useSessionStore.getState().backendOffline).toBe(true);
     expect(useSessionStore.getState().toasts).toHaveLength(0);
 
+    // Static hosting 404 on /api/capabilities also sets backendOffline cleanly.
+    useSessionStore.setState({ backendOffline: false });
+    vi.spyOn(apiClient, 'getCapabilities').mockRejectedValue(
+      new ApiError(404, 'http_error', 'Not Found'),
+    );
+    await useSessionStore.getState().fetchCapabilities();
+    expect(useSessionStore.getState().backendOffline).toBe(true);
+
     vi.spyOn(apiClient, 'getCapabilities').mockResolvedValue({
       transcription: false,
       maxUploadMb: 50,
