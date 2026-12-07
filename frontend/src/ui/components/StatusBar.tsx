@@ -31,6 +31,7 @@ export function StatusBar({ onStartCamera, onSelectFile, onStop }: StatusBarProp
   const cameraOn = useTrackingStore((s) => s.cameraOn);
   const micOn = useTrackingStore((s) => s.micOn);
   const fps = useTrackingStore((s) => s.fps);
+  const renderMs = useTrackingStore((s) => s.renderMs);
 
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>): void => {
     const file = event.target.files?.[0];
@@ -47,9 +48,10 @@ export function StatusBar({ onStartCamera, onSelectFile, onStop }: StatusBarProp
         <span className={`gl-status-chip gl-status-${trackingStatus}`} role="status">
           {statusLabel(trackingStatus)}
         </span>
-        {import.meta.env.DEV && inputKind !== null && (
-          <span className="gl-fps-badge" aria-label="Tracking frame rate">
-            {fps} fps
+        {import.meta.env.DEV && (
+          <span className="gl-fps-badge" aria-label="Tracking and render timing">
+            {inputKind !== null ? `${String(fps)} fps · ` : ''}
+            {renderMs.toFixed(1)} ms
           </span>
         )}
       </div>

@@ -1,5 +1,5 @@
 import { CONFIG } from '@/core/config';
-import type { TrackedHand } from '@/core/types';
+import type { TrackedHand, Vec2 } from '@/core/types';
 
 /**
  * Coordinate space: MIRRORED normalized [0, 1] coordinates emitted by `HandTracker`.
@@ -30,6 +30,8 @@ export const HAND_BONE_CONNECTIONS: readonly (readonly [number, number])[] = [
   [18, 19],
   [19, 20],
 ];
+
+const FULL_CIRCLE = Math.PI * 2;
 
 /** CSS pixel dimensions of a canvas aligned to its host video container. */
 export interface CanvasSize {
@@ -76,8 +78,8 @@ export function observeCanvasSize(
 }
 
 /**
- * Draw tracked 21-landmark skeletons: thin green bones, red joint dots,
- * and an orange ring around the pinch midpoint while pinching.
+ * Draw tracked 21-landmark skeletons: green bones, red joint dots, small rings on
+ * thumb/index tips that merge into one orange pinch ring when pinching.
  */
 export function drawSkeletonLayer(
   ctx: CanvasRenderingContext2D,
@@ -97,7 +99,31 @@ export function drawSkeletonLayer(
     drawBones(ctx, hand, width, height);
     drawJoints(ctx, hand, width, height);
     if (hand.isPinching) {
-      drawPinchRing(ctx, hand, width, height);
+      drawRing(
+        ctx,
+        hand.pinchMidpoint,
+        CONFIG.skeleton.pinchRingRadiusPx,
+        CONFIG.skeleton.pinchRingWidthPx,
+        width,
+        height,
+      );
+    } else {
+      drawRing(
+        ctx,
+        hand.thumbTip,
+        CONFIG.skeleton.fingerTipRingRadiusPx,
+        CONFIG.skeleton.fingerTipRingWidthPx,
+        width,
+        height,
+      );
+      drawRing(
+        ctx,
+        hand.indexTip,
+        CONFIG.skeleton.fingerTipRingRadiusPx,
+        CONFIG.skeleton.fingerTipRingWidthPx,
+        width,
+        height,
+      );
     }
   }
 }
@@ -138,33 +164,28 @@ function drawJoints(
   ctx.save();
   ctx.fillStyle = CONFIG.theme.skeletonJointColor;
   const radius = CONFIG.skeleton.jointRadiusPx;
-  const fullCircle = Math.PI * 2;
 
   for (const lm of hand.landmarks) {
     ctx.beginPath();
-    ctx.arc(lm.x * width, lm.y * height, radius, 0, fullCircle);
+    ctx.arc(lm.x * width, lm.y * height, radius, 0, FULL_CIRCLE);
     ctx.fill();
   }
   ctx.restore();
 }
 
-function drawPinchRing(
+function drawRing(
   ctx: CanvasRenderingContext2D,
-  hand: TrackedHand,
+  point: Vec2,
+  radius: number,
+  lineWidth: number,
   width: number,
   height: number,
 ): void {
   ctx.save();
   ctx.strokeStyle = CONFIG.theme.pinchRingColor;
-  ctx.lineWidth = CONFIG.skeleton.pinchRingWidthPx;
+  ctx.lineWidth = lineWidth;
   ctx.beginPath();
-  ctx.arc(
-    hand.pinchMidpoint.x * width,
-    hand.pinchMidpoint.y * height,
-    CONFIG.skeleton.pinchRingRadiusPx,
-    0,
-    Math.PI * 2,
-  );
+  ctx.arc(point.x * width, point.y * height, radius, 0, FULL_CIRCLE);
   ctx.stroke();
   ctx.restore();
 }

@@ -23,7 +23,7 @@ function makeTrackedHand(isPinching: boolean): TrackedHand {
 }
 
 describe('skeletonLayer', () => {
-  it('draws green bones, red joints, and orange pinch ring only when pinching', () => {
+  it('draws separate thumb/index rings when open and merges into one pinch ring when pinching', () => {
     const strokeStyles: Array<string | CanvasGradient | CanvasPattern> = [];
     const fillStyles: Array<string | CanvasGradient | CanvasPattern> = [];
     const arcMock = vi.fn();
@@ -50,7 +50,11 @@ describe('skeletonLayer', () => {
 
     drawSkeletonLayer(ctx, [makeTrackedHand(false)], 640, 360);
     expect(HAND_BONE_CONNECTIONS).toHaveLength(21);
-    expect(strokeStyles).toEqual([CONFIG.theme.skeletonBoneColor]);
+    expect(strokeStyles).toEqual([
+      CONFIG.theme.skeletonBoneColor,
+      CONFIG.theme.pinchRingColor,
+      CONFIG.theme.pinchRingColor,
+    ]);
     expect(fillStyles).toHaveLength(21);
     expect(fillStyles[0]).toBe(CONFIG.theme.skeletonJointColor);
 

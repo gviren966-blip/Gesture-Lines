@@ -1,7 +1,7 @@
 import { useEffect, type RefObject } from 'react';
 import { CONFIG } from '@/core/config';
-import { drawSimpleLinesLayer } from '@/render/lineLayer';
-import { drawSkeletonLayer, type CanvasSize } from '@/render/skeletonLayer';
+import { StageRenderer } from '@/render/renderer';
+import type { CanvasSize } from '@/render/skeletonLayer';
 import { useSceneStore } from '@/scene/sceneStore';
 import { useTrackingStore } from '@/ui/hooks/useTrackingStore';
 
@@ -14,33 +14,55 @@ function isEditableTarget(target: EventTarget | null): boolean {
 }
 
 /**
- * Drive the 60 fps canvas render loop (energy decay, simple 2 px lines, and skeleton)
- * plus keyboard shortcuts (`Z` = undo, `C` = clear, `Esc` = cancel live line).
+ * Drive the 60 fps canvas render loop (energy decay, Stage 5 ruler/lightning/sparks,
+ * skeleton, and dev frame-time measurement) plus keyboard shortcuts (`Z`, `C`, `Esc`).
  */
 export function useSceneLoop(
   canvasRef: RefObject<HTMLCanvasElement | null>,
   canvasSizeRef: RefObject<CanvasSize>,
 ): void {
   useEffect(() => {
+    const renderer = new StageRenderer();
     let rafId = 0;
     let lastTickMs = performance.now();
+    let sampleWindowStartMs = lastTickMs;
+    let renderAccumMs = 0;
+    let renderFrames = 0;
 
     const frame = (nowMs: number): void => {
       const dtSeconds = Math.max(0, (nowMs - lastTickMs) / CONFIG.smoothing.msPerSecond);
       lastTickMs = nowMs;
 
-      const scene = useSceneStore.getState();
-      scene.tick(dtSeconds, nowMs);
+      useSceneStore.getState().tick(dtSeconds, nowMs);
 
       const canvas = canvasRef.current;
       const ctx = canvas?.getContext('2d');
       const size = canvasSizeRef.current;
       if (ctx && size) {
-        const { lines, liveLine } = useSceneStore.getState();
+        const { lines, liveLine, nextHueIndex, intersections } = useSceneStore.getState();
         const { hands } = useTrackingStore.getState();
-        ctx.clearRect(0, 0, size.width, size.height);
-        drawSimpleLinesLayer(ctx, lines, liveLine, size.width, size.height, nowMs);
-        drawSkeletonLayer(ctx, hands, size.width, size.height, false);
+        const elapsedRenderMs = renderer.render(ctx, {
+          lines,
+          liveLine,
+          liveHueIndex: nextHueIndex,
+          intersections,
+          hands,
+          width: size.width,
+          height: size.height,
+          dtSeconds,
+          nowMs,
+        });
+
+        if (import.meta.env.DEV) {
+          renderAccumMs += elapsedRenderMs;
+          renderFrames += 1;
+          if (nowMs - sampleWindowStartMs >= CONFIG.tracking.fpsSampleWindowMs) {
+            useTrackingStore.getState().setRenderMs(renderAccumMs / renderFrames);
+            sampleWindowStartMs = nowMs;
+            renderAccumMs = 0;
+            renderFrames = 0;
+          }
+        }
       }
 
       rafId = requestAnimationFrame(frame);
@@ -49,6 +71,7 @@ export function useSceneLoop(
     rafId = requestAnimationFrame(frame);
     return () => {
       cancelAnimationFrame(rafId);
+      renderer.reset();
     };
   }, [canvasRef, canvasSizeRef]);
 

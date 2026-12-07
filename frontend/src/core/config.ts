@@ -63,14 +63,36 @@ export const CONFIG = {
     tickSpacingPx: 18,
     /** count: number of minor tick intervals between major ruler ticks */
     majorTickEvery: 5,
-    /** pixels: default stroke thickness of a ruler line */
-    defaultThicknessPx: 2.5,
+    /** pixels: base stroke width of a committed ruler line */
+    defaultThicknessPx: 1.5,
+    /** alpha [0, 1]: committed ruler line opacity at rest */
+    restOpacity: 0.9,
+    /** pixels: minor perpendicular ruler tick length */
+    minorTickLengthPx: 6,
+    /** pixels: major perpendicular ruler tick length */
+    majorTickLengthPx: 12,
+    /** pixels: ruler tick mark stroke width */
+    tickWidthPx: 1,
+    /** pixels: distance from line endpoints over which ticks fade out */
+    tickEndFadePx: 36,
+    /** pixels: length of perpendicular end-cap bar at each endpoint */
+    endCapBarLengthPx: 10,
+    /** pixels: radius of tiny diamond cap at each endpoint */
+    endCapDiamondRadiusPx: 3.5,
+    /** ratio [0, 1]: faint palette tint blended into near-white at rest (energy 0) */
+    restTintMix: 0.14,
     /** milliseconds: fade-out duration when the oldest line is evicted past maxLines */
     evictFadeMs: 600,
-    /** pixels: simple placeholder stroke width used before final ruler styling */
-    simpleLineWidthPx: 2,
+    /** pixels: stroke width for live preview dashed line */
+    simpleLineWidthPx: 1.5,
     /** pixels: dash and gap lengths for the live dashed preview segment */
     previewDashPx: [8, 6] as readonly number[],
+    /** normalized [0, 1]: base arc energy of the live preview line while stretching */
+    liveBaseEnergy: 0.8,
+    /** normalized [0, 1]: extra arc energy added when hands stretch rapidly */
+    liveSpeedBoost: 0.2,
+    /** normalized units / second: stretch speed giving full liveSpeedBoost */
+    liveSpeedScaleNormPerSec: 1.5,
   },
   pluck: {
     /** boolean flag (OPTIONAL): enable fingertip line plucking */
@@ -89,23 +111,71 @@ export const CONFIG = {
   energy: {
     /** seconds: excitation decay duration back to rest */
     decaySeconds: 2.5,
-    /** count: polyline segments used when rendering electric arc jitter */
+    /** count: polyline segments used when rendering legacy arc jitter */
     arcSegments: 14,
+    /** count: midpoint displacement iterations for jagged lightning arcs (2^4 = 16 segments) */
+    arcIterations: 4,
     /** pixels: peak perpendicular arc displacement at full energy */
     arcJitterPx: 10,
+    /** Hz: lightning re-seed frequency per second */
+    arcReseedHz: 30,
+    /** pixels: shadowBlur radius for wide soft lightning glow pass */
+    arcGlowBlurPx: 12,
+    /** pixels: stroke width for wide soft lightning glow pass */
+    arcGlowWidthPx: 6,
+    /** pixels: stroke width for medium colored lightning core pass */
+    arcCoreWidthPx: 2.5,
+    /** pixels: stroke width for thin white-hot lightning core pass */
+    arcHotWidthPx: 1.1,
+    /** alpha [0, 1]: opacity multiplier for wide lightning glow pass */
+    arcGlowAlpha: 0.35,
+    /** probability [0, 1]: chance a secondary lightning branch spawns at arc vertices */
+    arcBranchProbability: 0.3,
+    /** ratio [0, 1]: secondary branch length as fraction of parent segment */
+    arcBranchLengthRatio: 0.18,
+    /** count: sample points in the vibrating standing-wave string polyline */
+    stringWavePoints: 24,
+    /** pixels: peak perpendicular standing-wave amplitude at full energy */
+    stringWaveAmpPx: 8,
+    /** radians / second: standing-wave oscillation angular frequency */
+    stringWaveFreqRadPerSec: 42,
+    /** 1 / second: standing-wave exponential damping rate */
+    stringWaveDecayPerSec: 1.6,
   },
   particles: {
     /** count: maximum simultaneous spark particles in the pool */
     maxParticles: 600,
     /** milliseconds: lifetime of a newly emitted spark particle */
     sparkLifeMs: 550,
+    /** ratio [0, 1]: random +/- lifetime variation fraction for newly spawned sparks */
+    sparkLifeJitterRatio: 0.3,
+    /** normalized [0, 1]: minimum line energy required to emit sparks */
+    energyThreshold: 0.2,
+    /** particles / second: spark emission rate along an energized line */
+    lineEmitRatePerSec: 28,
+    /** particles / second: spark emission rate at an energized line intersection */
+    intersectionEmitRatePerSec: 45,
+    /** count: sparks burst from each endpoint when a line commits */
+    commitBurstCount: 14,
+    /** pixels / second: minimum initial spark drift speed */
+    sparkMinSpeedPx: 20,
+    /** pixels / second: maximum initial spark drift speed */
+    sparkMaxSpeedPx: 110,
+    /** pixels: rendered radius of a spark particle */
+    sparkRadiusPx: 1.6,
+    /** 1 / second: velocity damping rate for drifting sparks */
+    sparkDragPerSec: 2.2,
   },
   skeleton: {
     /** pixels: stroke thickness for hand skeleton bones */
     boneWidthPx: 2,
     /** pixels: radius for hand landmark joint dots */
     jointRadiusPx: 4,
-    /** pixels: radius for active pinch ring */
+    /** pixels: radius of separate thumb/index rings before pinch merge */
+    fingerTipRingRadiusPx: 6,
+    /** pixels: stroke width of separate thumb/index rings */
+    fingerTipRingWidthPx: 1.8,
+    /** pixels: radius for merged active pinch ring */
     pinchRingRadiusPx: 12,
     /** pixels: stroke width for active pinch ring */
     pinchRingWidthPx: 2.5,
@@ -154,7 +224,7 @@ export const CONFIG = {
     skeletonJointColor: '#E5262B',
     /** hex sRGB string: active pinch ring highlight color */
     pinchRingColor: '#FF6A3D',
-    /** hex sRGB string: Stage 4 neutral segment stroke color */
+    /** hex sRGB string: Stage 4/live neutral white stroke color */
     simpleLineColor: '#FFFFFF',
   },
 } as const;
