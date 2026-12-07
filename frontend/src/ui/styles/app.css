@@ -139,6 +139,56 @@ body {
   background: transparent;
 }
 
+.gl-audio-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  background: #111620;
+  border: 1px solid #222c3d;
+  border-radius: 10px;
+}
+
+.gl-btn-sm {
+  padding: 4px 10px;
+  font-size: 0.78rem;
+}
+
+.gl-btn-sm.is-active {
+  background: #1f4552;
+  border-color: #3da6b8;
+  color: #a8ffe4;
+}
+
+.gl-meter-wrap {
+  width: 90px;
+  height: 8px;
+  border-radius: 999px;
+  background: #1d2636;
+  overflow: hidden;
+  border: 1px solid #303c52;
+}
+
+.gl-meter-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #3ddc4a, #a8ffe4);
+  transition: width 60ms linear;
+}
+
+.gl-tip-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: #182538;
+  border: 1px solid #365985;
+  color: #cfe4ff;
+  font-size: 0.85rem;
+}
+
 .gl-error-banner {
   display: flex;
   align-items: center;

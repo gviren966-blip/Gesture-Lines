@@ -20,6 +20,7 @@ export interface TrackingStoreState {
   setLoading: (kind: Exclude<ActiveInputKind, null>, cameraOn: boolean, micOn: boolean) => void;
   setFrame: (hands: readonly TrackedHand[], fps: number) => void;
   setRenderMs: (renderMs: number) => void;
+  setMicOn: (micOn: boolean) => void;
   setStopped: () => void;
   setError: (message: string) => void;
   clearError: () => void;
@@ -55,6 +56,9 @@ export const useTrackingStore = create<TrackingStoreState>((set) => ({
   },
   setRenderMs: (renderMs) => {
     set({ renderMs });
+  },
+  setMicOn: (micOn) => {
+    set({ micOn });
   },
   setStopped: () => {
     set({

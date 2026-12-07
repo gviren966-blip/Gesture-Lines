@@ -14,6 +14,7 @@ export interface StageRenderInput {
   readonly liveHueIndex: number;
   readonly intersections: readonly LineIntersection[];
   readonly hands: readonly TrackedHand[];
+  readonly micLevel?: number;
   readonly width: number;
   readonly height: number;
   readonly dtSeconds: number;
@@ -42,14 +43,31 @@ export class StageRenderer {
   /** Render one complete overlay frame and return elapsed render time in milliseconds. */
   render(ctx: CanvasRenderingContext2D, input: StageRenderInput): number {
     const startMs = performance.now();
-    const { lines, liveLine, liveHueIndex, intersections, hands, width, height, dtSeconds, nowMs } =
-      input;
+    const {
+      lines,
+      liveLine,
+      liveHueIndex,
+      intersections,
+      hands,
+      micLevel = 0,
+      width,
+      height,
+      dtSeconds,
+      nowMs,
+    } = input;
 
     this.syncLineExcitation(lines, width, height, nowMs);
     const liveEnergy = this.computeLiveEnergy(liveLine, dtSeconds);
 
-    this.particlePool.emitFromEnergizedLines(lines, width, height, dtSeconds);
-    this.particlePool.emitFromIntersections(intersections, lines, width, height, dtSeconds);
+    this.particlePool.emitFromEnergizedLines(lines, width, height, dtSeconds, micLevel);
+    this.particlePool.emitFromIntersections(
+      intersections,
+      lines,
+      width,
+      height,
+      dtSeconds,
+      micLevel,
+    );
     this.particlePool.step(dtSeconds);
 
     ctx.clearRect(0, 0, width, height);
@@ -58,6 +76,7 @@ export class StageRenderer {
       liveLine,
       liveHueIndex,
       liveEnergy,
+      micLevel,
       excitedAtByLineId: this.excitedAtByLineId,
       width,
       height,

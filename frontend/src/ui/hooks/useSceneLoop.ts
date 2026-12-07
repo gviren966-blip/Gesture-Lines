@@ -3,6 +3,7 @@ import { CONFIG } from '@/core/config';
 import { StageRenderer } from '@/render/renderer';
 import type { CanvasSize } from '@/render/skeletonLayer';
 import { useSceneStore } from '@/scene/sceneStore';
+import type { AudioController } from '@/ui/hooks/useAudioController';
 import { useTrackingStore } from '@/ui/hooks/useTrackingStore';
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -14,12 +15,13 @@ function isEditableTarget(target: EventTarget | null): boolean {
 }
 
 /**
- * Drive the 60 fps canvas render loop (energy decay, Stage 5 ruler/lightning/sparks,
- * skeleton, and dev frame-time measurement) plus keyboard shortcuts (`Z`, `C`, `Esc`).
+ * Drive the 60 fps canvas render loop (energy decay, Stage 5 rendering, Stage 6 audio
+ * synthesis/analysis, and dev timing) plus keyboard shortcuts (`Z`, `C`, `Esc`).
  */
 export function useSceneLoop(
   canvasRef: RefObject<HTMLCanvasElement | null>,
   canvasSizeRef: RefObject<CanvasSize>,
+  audioController: AudioController,
 ): void {
   useEffect(() => {
     const renderer = new StageRenderer();
@@ -41,12 +43,20 @@ export function useSceneLoop(
       if (ctx && size) {
         const { lines, liveLine, nextHueIndex, intersections } = useSceneStore.getState();
         const { hands } = useTrackingStore.getState();
+        const micLevel = audioController.stepAudioFrame(
+          hands,
+          lines,
+          liveLine,
+          intersections,
+          nowMs,
+        );
         const elapsedRenderMs = renderer.render(ctx, {
           lines,
           liveLine,
           liveHueIndex: nextHueIndex,
           intersections,
           hands,
+          micLevel,
           width: size.width,
           height: size.height,
           dtSeconds,
@@ -73,7 +83,7 @@ export function useSceneLoop(
       cancelAnimationFrame(rafId);
       renderer.reset();
     };
-  }, [canvasRef, canvasSizeRef]);
+  }, [audioController, canvasRef, canvasSizeRef]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {

@@ -111,9 +111,9 @@ export const CONFIG = {
   energy: {
     /** seconds: excitation decay duration back to rest */
     decaySeconds: 2.5,
-    /** count: polyline segments used when rendering legacy arc jitter */
+    /** count: legacy polyline segment count */
     arcSegments: 14,
-    /** count: midpoint displacement iterations for jagged lightning arcs (2^4 = 16 segments) */
+    /** count: midpoint displacement iterations for jagged lightning arcs */
     arcIterations: 4,
     /** pixels: peak perpendicular arc displacement at full energy */
     arcJitterPx: 10,
@@ -181,14 +181,78 @@ export const CONFIG = {
     pinchRingWidthPx: 2.5,
   },
   audio: {
-    /** linear gain [0, 1]: Web Audio master output level */
-    masterGain: 0.5,
+    /** linear gain [0, 1]: low default Web Audio master output level (feedback guard) */
+    masterGain: 0.35,
     /** boolean flag: enable synthesized sound effects */
     enableSfx: true,
-    /** boolean flag: enable microphone-reactive visual modulation */
-    enableMicReactive: true,
-    /** boolean flag (OPTIONAL): enable voice commands */
+    /** boolean flag (OPTIONAL): enable mic/file audio reactive visuals (default off) */
+    enableMicReactive: false,
+    /** boolean flag (OPTIONAL): enable voice commands (default off) */
     enableVoiceCommands: false,
+    /** Hz: root frequency for the continuous low drone and pentatonic scale (~135 Hz) */
+    rootNoteHz: 135,
+    /** semitones: major pentatonic intervals cycled across two octaves */
+    pentatonicSemitones: [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24] as readonly number[],
+    /** linear ratio [0, 1]: wet convolution reverb send mix */
+    reverbMix: 0.22,
+    /** seconds: procedural reverb impulse tail length */
+    reverbSeconds: 1.4,
+    /** milliseconds: stagger delay between notes when multiple lines pluck in one sweep */
+    strumStaggerMs: 28,
+    /** linear gain [0, 1]: peak continuous low drone gain at full scene energy */
+    droneGain: 0.14,
+    /** linear gain [0, 1]: near-silent resting drone floor when no lines are energized */
+    droneIdleGain: 0.004,
+    /** linear gain [0, 1]: maximum plucked-string voice gain */
+    pluckGain: 0.24,
+    /** seconds: plucked-string amplitude and lowpass decay duration */
+    pluckDecaySeconds: 0.85,
+    /** count: maximum simultaneous synth pluck voices before stealing oldest */
+    maxPolyphony: 8,
+    /** seconds: filtered noise click duration on pinch down */
+    pinchClickSeconds: 0.02,
+    /** linear gain [0, 1]: pinch click amplitude */
+    pinchClickGain: 0.12,
+    /** Hz: bandpass center frequency for pinch click */
+    pinchClickHz: 2200,
+    /** seconds: theremin-like stretch tone smoothing time constant (`setTargetAtTime`) */
+    stretchSmoothSeconds: 0.035,
+    /** linear gain [0, 1]: sustained stretch tone gain */
+    stretchGain: 0.09,
+    /** Hz: lowest stretch tone frequency (at longest line) */
+    stretchMinHz: 180,
+    /** Hz: highest stretch tone frequency (at shortest line) */
+    stretchMaxHz: 660,
+    /** seconds: commit zap downward sweep duration */
+    commitZapSeconds: 0.25,
+    /** linear gain [0, 1]: commit zap peak gain */
+    commitZapGain: 0.2,
+    /** seconds: rising filtered-noise sweep duration on large spark burst */
+    sparkSweepSeconds: 1.0,
+    /** linear gain [0, 1]: peak spark burst sweep gain */
+    sparkSweepGain: 0.16,
+    /** count: energized line intersections required simultaneously to trigger spark sweep */
+    sparkSweepMinCrossings: 3,
+    /** milliseconds: cooldown between consecutive spark burst sweeps */
+    sparkSweepCooldownMs: 1200,
+    /** seconds: smoothing time constant for drone level and gain updates */
+    droneSmoothSeconds: 0.18,
+    /** count: FFT window size for micAnalyser (`AnalyserNode.fftSize`) */
+    analyserFftSize: 1024,
+    /** coefficient [0, 1]: fast attack smoothing weight for RMS mic meter */
+    micAttackAlpha: 0.45,
+    /** coefficient [0, 1]: slower release smoothing weight for RMS mic meter */
+    micReleaseAlpha: 0.12,
+    /** multiplier: gain applied to raw RMS amplitude before clamping [0, 1] */
+    micRmsGain: 3.5,
+    /** multiplier: extra lightning jitter amplitude added at mic level 1.0 */
+    micJitterBoost: 1.5,
+    /** multiplier: extra spark emission rate added at mic level 1.0 */
+    micSparkBoost: 2.0,
+    /** dB: master DynamicsCompressor threshold */
+    compressorThresholdDb: -12,
+    /** ratio: master DynamicsCompressor compression ratio */
+    compressorRatio: 8,
   },
   api: {
     /** URL path prefix: proxied by Vite dev server to the FastAPI backend */

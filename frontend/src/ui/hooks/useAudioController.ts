@@ -1,0 +1,192 @@
+import { useCallback, useEffect, useRef } from 'react';
+import { AudioEngine } from '@/audio/audioEngine';
+import { MicAnalyser } from '@/audio/micAnalyser';
+import { SoundEffects } from '@/audio/sfx';
+import { SfxFrameBridge } from '@/audio/sfxBridge';
+import { CONFIG } from '@/core/config';
+import type { Line, TrackedHand } from '@/core/types';
+import { MicSource } from '@/input/micSource';
+import { SpeechCommandController, type VoiceCommand } from '@/input/speechCommands';
+import type { LineIntersection } from '@/scene/intersections';
+import { useSceneStore } from '@/scene/sceneStore';
+import { useAudioStore } from '@/ui/hooks/useAudioStore';
+import { useTrackingStore } from '@/ui/hooks/useTrackingStore';
+import type { CommittedLineEndpoints } from '@/vision/gestureMachine';
+
+/** Audio lifecycle and frame-event controller returned by `useAudioController`. */
+export interface AudioController {
+  readonly unlockAudio: () => Promise<void>;
+  readonly syncCameraMic: (stream: MediaStream | null) => Promise<boolean>;
+  readonly syncFileAudio: (video: HTMLVideoElement) => void;
+  readonly detachInputAudio: () => void;
+  readonly stepAudioFrame: (
+    hands: readonly TrackedHand[],
+    lines: readonly Line[],
+    liveLine: CommittedLineEndpoints | null,
+    intersections: readonly LineIntersection[],
+    nowMs: number,
+  ) => number;
+}
+
+/** Coordinate Web Audio SFX, mic/file RMS analysis, and optional speech commands. */
+export function useAudioController(onStopSource: () => void): AudioController {
+  const engineRef = useRef<AudioEngine | null>(null);
+  const sfxRef = useRef<SoundEffects | null>(null);
+  const analyserRef = useRef<MicAnalyser | null>(null);
+  const micRef = useRef<MicSource | null>(null);
+  const speechRef = useRef<SpeechCommandController | null>(null);
+  const bridgeRef = useRef(new SfxFrameBridge());
+  const meterLastPublishMsRef = useRef(0);
+
+  const sfxEnabled = useAudioStore((s) => s.sfxEnabled);
+  const voiceCommandsEnabled = useAudioStore((s) => s.voiceCommandsEnabled);
+  const fileAudioMuted = useAudioStore((s) => s.fileAudioMuted);
+
+  const ensureNodes = useCallback(() => {
+    engineRef.current ??= new AudioEngine();
+    sfxRef.current ??= new SoundEffects(engineRef.current);
+    analyserRef.current ??= new MicAnalyser(engineRef.current);
+    micRef.current ??= new MicSource();
+    return {
+      engine: engineRef.current,
+      sfx: sfxRef.current,
+      analyser: analyserRef.current,
+      mic: micRef.current,
+    };
+  }, []);
+
+  const unlockAudio = useCallback(async (): Promise<void> => {
+    const { engine } = ensureNodes();
+    const ctx = await engine.resume();
+    useAudioStore.getState().setAudioReady(ctx !== null && engine.isReady());
+  }, [ensureNodes]);
+
+  useEffect(() => {
+    sfxRef.current?.setEnabled(sfxEnabled);
+  }, [sfxEnabled]);
+
+  useEffect(() => {
+    analyserRef.current?.setSpeakerMuted(fileAudioMuted);
+  }, [fileAudioMuted]);
+
+  useEffect(() => {
+    if (!voiceCommandsEnabled) {
+      speechRef.current?.stop();
+      return;
+    }
+    speechRef.current ??= new SpeechCommandController();
+    const started = speechRef.current.start(
+      (cmd: VoiceCommand) => {
+        if (cmd === 'clear') {
+          useSceneStore.getState().clear();
+        } else if (cmd === 'undo') {
+          useSceneStore.getState().undo();
+        } else if (cmd === 'stop') {
+          onStopSource();
+        }
+      },
+      () => {
+        useAudioStore.getState().setVoiceCommandsEnabled(false);
+      },
+    );
+    if (!started) {
+      useAudioStore.getState().setVoiceCommandsEnabled(false);
+    }
+  }, [onStopSource, voiceCommandsEnabled]);
+
+  const detachInputAudio = useCallback((): void => {
+    analyserRef.current?.detach();
+    micRef.current?.stop();
+    useTrackingStore.getState().setMicOn(false);
+    useAudioStore.getState().setMicLevel(0);
+  }, []);
+
+  const syncCameraMic = useCallback(
+    async (stream: MediaStream | null): Promise<boolean> => {
+      const { analyser, mic } = ensureNodes();
+      if (!useAudioStore.getState().micReactiveEnabled) {
+        detachInputAudio();
+        return false;
+      }
+      await unlockAudio();
+      if (stream && mic.attachStream(stream)) {
+        const attached = mic.getStream();
+        if (attached) {
+          analyser.attachStream(attached);
+          useTrackingStore.getState().setMicOn(true);
+          return true;
+        }
+      }
+      try {
+        const micStream = await mic.start();
+        analyser.attachStream(micStream);
+        useTrackingStore.getState().setMicOn(true);
+        return true;
+      } catch (err) {
+        useTrackingStore.getState().setMicOn(false);
+        useAudioStore.getState().setMicReactiveEnabled(false);
+        if (err instanceof Error) {
+          useTrackingStore.getState().setError(err.message);
+        }
+        return false;
+      }
+    },
+    [detachInputAudio, ensureNodes, unlockAudio],
+  );
+
+  const syncFileAudio = useCallback(
+    (video: HTMLVideoElement): void => {
+      const { analyser } = ensureNodes();
+      micRef.current?.stop();
+      useTrackingStore.getState().setMicOn(false);
+      if (!useAudioStore.getState().micReactiveEnabled) {
+        analyser.detach();
+        return;
+      }
+      analyser.attachMediaElement(video, useAudioStore.getState().fileAudioMuted);
+    },
+    [ensureNodes],
+  );
+
+  const stepAudioFrame = useCallback(
+    (
+      hands: readonly TrackedHand[],
+      lines: readonly Line[],
+      liveLine: CommittedLineEndpoints | null,
+      intersections: readonly LineIntersection[],
+      nowMs: number,
+    ): number => {
+      if (sfxRef.current) {
+        bridgeRef.current.step(
+          sfxRef.current,
+          hands,
+          lines,
+          liveLine,
+          intersections,
+          useSceneStore.getState().lastPluck,
+          nowMs,
+        );
+      }
+      const micEnabled = useAudioStore.getState().micReactiveEnabled;
+      const level = micEnabled && analyserRef.current ? analyserRef.current.sample() : 0;
+      if (nowMs - meterLastPublishMsRef.current >= CONFIG.tracking.fpsSampleWindowMs / 4) {
+        meterLastPublishMsRef.current = nowMs;
+        useAudioStore.getState().setMicLevel(level);
+      }
+      return level;
+    },
+    [],
+  );
+
+  useEffect(() => {
+    return () => {
+      speechRef.current?.stop();
+      micRef.current?.stop();
+      analyserRef.current?.dispose();
+      sfxRef.current?.dispose();
+      engineRef.current?.dispose();
+    };
+  }, []);
+
+  return { unlockAudio, syncCameraMic, syncFileAudio, detachInputAudio, stepAudioFrame };
+}

@@ -65,16 +65,19 @@ export class ParticlePool {
     width: number,
     height: number,
     dtSeconds: number,
+    micLevel = 0,
   ): void {
     if (dtSeconds <= 0) {
       return;
     }
+    const micBoost = 1 + Math.max(0, micLevel) * CONFIG.audio.micSparkBoost;
     const threshold = CONFIG.particles.energyThreshold;
     for (const line of lines) {
       if (line.evictingAt !== null || line.energy <= threshold) {
         continue;
       }
-      this.lineEmitCarry += CONFIG.particles.lineEmitRatePerSec * line.energy * dtSeconds;
+      this.lineEmitCarry +=
+        CONFIG.particles.lineEmitRatePerSec * line.energy * micBoost * dtSeconds;
       while (this.lineEmitCarry >= 1) {
         this.lineEmitCarry -= 1;
         const t = Math.random();
@@ -92,10 +95,12 @@ export class ParticlePool {
     width: number,
     height: number,
     dtSeconds: number,
+    micLevel = 0,
   ): void {
     if (dtSeconds <= 0 || intersections.length === 0) {
       return;
     }
+    const micBoost = 1 + Math.max(0, micLevel) * CONFIG.audio.micSparkBoost;
     const threshold = CONFIG.particles.energyThreshold;
     for (const hit of intersections) {
       const lineA = lines.find((item) => item.id === hit.lineAId);
@@ -105,7 +110,7 @@ export class ParticlePool {
         continue;
       }
       this.intersectionEmitCarry +=
-        CONFIG.particles.intersectionEmitRatePerSec * peakEnergy * dtSeconds;
+        CONFIG.particles.intersectionEmitRatePerSec * peakEnergy * micBoost * dtSeconds;
       while (this.intersectionEmitCarry >= 1) {
         this.intersectionEmitCarry -= 1;
         this.spawnOne(hit.point.x * width, hit.point.y * height, peakEnergy);

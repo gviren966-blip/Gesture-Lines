@@ -92,6 +92,7 @@ export function buildLightningArc(
   energy: number,
   seed: number,
   iterations = CONFIG.energy.arcIterations,
+  jitterScale = 1,
 ): LightningArc {
   const safeEnergy = clampUnit(energy);
   const span = dist(a, b);
@@ -106,7 +107,8 @@ export function buildLightningArc(
   const branches: Vec2[][] = [];
 
   for (let iter = 0; iter < iterations; iter += 1) {
-    const jitter = CONFIG.energy.arcJitterPx * safeEnergy * Math.pow(JITTER_ATTENUATION, iter);
+    const jitter =
+      CONFIG.energy.arcJitterPx * safeEnergy * jitterScale * Math.pow(JITTER_ATTENUATION, iter);
     const subdivided: Vec2[] = [points[0] ?? a];
 
     for (let i = 0; i < points.length - 1; i += 1) {

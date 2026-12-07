@@ -18,6 +18,7 @@ export interface LineLayerParams {
   readonly liveLine: CommittedLineEndpoints | null;
   readonly liveHueIndex: number;
   readonly liveEnergy: number;
+  readonly micLevel?: number;
   readonly excitedAtByLineId: ReadonlyMap<string, number>;
   readonly width: number;
   readonly height: number;
@@ -34,11 +35,22 @@ const LIVE_SEED_SALT = 918273;
  * Coordinate space: MIRRORED normalized [0, 1] -> clipped canvas CSS pixels.
  */
 export function drawLinesLayer(ctx: CanvasRenderingContext2D, params: LineLayerParams): void {
-  const { lines, liveLine, liveHueIndex, liveEnergy, excitedAtByLineId, width, height, nowMs } =
-    params;
+  const {
+    lines,
+    liveLine,
+    liveHueIndex,
+    liveEnergy,
+    micLevel = 0,
+    excitedAtByLineId,
+    width,
+    height,
+    nowMs,
+  } = params;
   if (lines.length === 0 && liveLine === null) {
     return;
   }
+
+  const jitterScale = 1 + Math.max(0, micLevel) * CONFIG.audio.micJitterBoost;
 
   ctx.save();
   ctx.beginPath();
@@ -46,11 +58,11 @@ export function drawLinesLayer(ctx: CanvasRenderingContext2D, params: LineLayerP
   ctx.clip();
 
   for (const line of lines) {
-    drawCommittedRulerLine(ctx, line, excitedAtByLineId, width, height, nowMs);
+    drawCommittedRulerLine(ctx, line, excitedAtByLineId, width, height, nowMs, jitterScale);
   }
 
   if (liveLine) {
-    drawLiveStretchLine(ctx, liveLine, liveHueIndex, liveEnergy, width, height, nowMs);
+    drawLiveStretchLine(ctx, liveLine, liveHueIndex, liveEnergy, width, height, nowMs, jitterScale);
   }
 
   ctx.restore();
@@ -63,6 +75,7 @@ function drawCommittedRulerLine(
   width: number,
   height: number,
   nowMs: number,
+  jitterScale: number,
 ): void {
   const pxA: Vec2 = { x: line.a.x * width, y: line.a.y * height };
   const pxB: Vec2 = { x: line.b.x * width, y: line.b.y * height };
@@ -111,7 +124,14 @@ function drawCommittedRulerLine(
   // 3. Additive 3-pass lightning arc while line carries excitation energy.
   if (line.energy > CONFIG.math.epsilon) {
     const seed = quantizeArcSeed(nowMs, hashLineSeed(line.id));
-    const arc = buildLightningArc(pxA, pxB, line.energy, seed);
+    const arc = buildLightningArc(
+      pxA,
+      pxB,
+      line.energy,
+      seed,
+      CONFIG.energy.arcIterations,
+      jitterScale,
+    );
     drawLightningArc(ctx, arc, line.hueIndex, line.energy, fadeAlpha);
   }
 }
@@ -209,6 +229,7 @@ function drawLiveStretchLine(
   width: number,
   height: number,
   nowMs: number,
+  jitterScale: number,
 ): void {
   const pxA: Vec2 = { x: liveLine.a.x * width, y: liveLine.a.y * height };
   const pxB: Vec2 = { x: liveLine.b.x * width, y: liveLine.b.y * height };
@@ -226,6 +247,13 @@ function drawLiveStretchLine(
   ctx.stroke();
   ctx.setLineDash([]);
 
-  const arc = buildLightningArc(pxA, pxB, liveEnergy, quantizeArcSeed(nowMs, LIVE_SEED_SALT));
+  const arc = buildLightningArc(
+    pxA,
+    pxB,
+    liveEnergy,
+    quantizeArcSeed(nowMs, LIVE_SEED_SALT),
+    CONFIG.energy.arcIterations,
+    jitterScale,
+  );
   drawLightningArc(ctx, arc, hueIndex, liveEnergy, 1);
 }
