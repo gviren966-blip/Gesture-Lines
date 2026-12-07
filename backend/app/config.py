@@ -33,8 +33,49 @@ class Settings(BaseSettings):
     # megabytes: maximum allowed upload file size
     max_upload_mb: int = 50
 
+    # bytes/MiB: multiplier to convert megabytes into bytes
+    bytes_per_mib: int = 1048576
+
+    # bytes: chunk size when streaming uploaded media to disk (64 KiB)
+    upload_chunk_bytes: int = 65536
+
+    # MIME types: accepted container/audio formats for uploaded recordings
+    allowed_recording_mimes: tuple[str, ...] = ("video/webm", "video/mp4", "audio/webm")
+
+    # count: maximum lines stored in a single session
+    max_lines_per_session: int = 100
+
+    # characters: maximum length of a session name
+    session_name_max_length: int = 120
+
+    # normalized [0, 1]: minimum coordinate value for resolution-independent lines
+    norm_coord_min: float = 0.0
+
+    # normalized [0, 1]: maximum coordinate value for resolution-independent lines
+    norm_coord_max: float = 1.0
+
     # boolean flag (OPTIONAL): enable server-side audio transcription (ENV: ENABLE_TRANSCRIPTION)
     enable_transcription: bool = False
+
+    # Hz: target audio sample rate extracted by ffmpeg for transcription
+    transcription_sample_rate_hz: int = 16000
+
+    # count: mono audio channel count extracted by ffmpeg for transcription
+    transcription_channels: int = 1
+
+    # model identifier: faster-whisper model size
+    transcription_model_size: str = "base"
+
+    # compute device: faster-whisper target device
+    transcription_device: str = "cpu"
+
+    # quantization type: faster-whisper inference precision
+    transcription_compute_type: str = "int8"
+
+    @property
+    def max_upload_bytes(self) -> int:
+        """Maximum allowed upload size in bytes."""
+        return self.max_upload_mb * self.bytes_per_mib
 
 
 @lru_cache(maxsize=1)

@@ -1,15 +1,13 @@
 """Smoke tests for the FastAPI health endpoint and settings."""
 
-from fastapi.testclient import TestClient
+from httpx import AsyncClient
 
 from app.config import Settings
-from app.main import app
 
 
-def test_health_endpoint_returns_ok_and_version() -> None:
+async def test_health_endpoint_returns_ok_and_version(client: AsyncClient) -> None:
     """GET /api/health returns 200 with status 'ok' and version."""
-    client = TestClient(app)
-    response = client.get("/api/health")
+    response = await client.get("/api/health")
 
     assert response.status_code == 200
     payload = response.json()
@@ -18,10 +16,9 @@ def test_health_endpoint_returns_ok_and_version() -> None:
     assert payload["version"] == Settings().app_version
 
 
-def test_health_endpoint_allows_vite_cors_origin() -> None:
+async def test_health_endpoint_allows_vite_cors_origin(client: AsyncClient) -> None:
     """CORS middleware allows requests from the Vite dev server origin."""
-    client = TestClient(app)
-    response = client.get("/api/health", headers={"Origin": "http://localhost:5173"})
+    response = await client.get("/api/health", headers={"Origin": "http://localhost:5173"})
 
     assert response.status_code == 200
     assert response.headers.get("access-control-allow-origin") == "http://localhost:5173"

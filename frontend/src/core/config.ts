@@ -66,6 +66,12 @@ export const CONFIG = {
     /** boolean flag (OPTIONAL): enable voice commands */
     enableVoiceCommands: false,
   },
+  api: {
+    /** URL path prefix: proxied by Vite dev server to the FastAPI backend */
+    baseUrl: '/api',
+    /** HTTP status code: 204 No Content */
+    noContentStatus: 204,
+  },
   math: {
     /** dimensionless: floating-point tolerance for collinearity and zero-length guards */
     epsilon: 1e-9,
