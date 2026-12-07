@@ -57,30 +57,49 @@ docker compose up --build
 
 Open `http://localhost:8080`.
 
-### Option B: Local Development (One Command or Two Terminals)
+### Option B: Local Development (Windows PowerShell)
 
-1. **Install dependencies:**
+All commands below assume you start inside `gesture-lines/`:
 
-   ```bash
-   cd frontend && pnpm install
-   cd ../backend && uv venv
-   # PowerShell: .venv\Scripts\Activate.ps1
-   # macOS/Linux: source .venv/bin/activate
-   uv pip install -r requirements.txt
+1. **Install dependencies (first time):**
+
+   ```powershell
+   # Backend venv + packages (keeps faster-whisper optional)
+   cd backend
+   python -m venv .venv
+   .\.venv\Scripts\Activate.ps1
+   python -m pip install -r requirements.txt
+
+   # Frontend packages
+   cd ..\frontend
+   pnpm install
+   cd ..
    ```
 
-2. **Run both services together** (from `gesture-lines/`):
+2. **Start both servers in two separate PowerShell windows:**
 
-   ```bash
-   pnpm dev
-   # Or on Windows PowerShell:
-   ./scripts/dev.ps1
+   ```powershell
+   .\run-dev.ps1
    ```
 
-   Or run them in two terminals:
+   Or start each manually in its own terminal (always run `uvicorn` via `python -m uvicorn` inside `backend\` so `app` resolves cleanly):
 
-   - **Backend (`http://localhost:8000`):** `cd backend` then `uvicorn app.main:app --reload`
-   - **Frontend (`http://localhost:5173`):** `cd frontend` then `pnpm dev`
+   - **Terminal 1 — Backend (`http://localhost:8000`):**
+
+     ```powershell
+     cd backend
+     .\.venv\Scripts\Activate.ps1
+     python -m uvicorn app.main:app --reload --port 8000
+     ```
+
+   - **Terminal 2 — Frontend (`http://localhost:5173`):**
+
+     ```powershell
+     cd frontend
+     pnpm dev
+     ```
+
+   *(Single-terminal dev runner also exists via `pnpm dev` / `./scripts/dev.ps1`; on macOS/Linux activate with `source .venv/bin/activate`.)*
 
 ---
 
