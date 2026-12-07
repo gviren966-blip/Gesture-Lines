@@ -43,20 +43,27 @@ export function hashLineSeed(id: string): number {
   return hash | 0;
 }
 
+const PEAK_MIN = 0.08;
+const PEAK_MAX = 0.92;
+const MIN_VIBRATION_AMP_PX = 0.05;
+
 /**
- * Pure 24-point damped standing wave along segment `[a, b]`:
- * `amp * sin(pi * t) * sin(freq * elapsedSec) * exp(-decay * elapsedSec)`.
- * Returns a straight 2-point segment `[a, b]` when `energy <= 0`.
+ * Pure 32-point damped standing wave along segment `[a, b]`:
+ * `amp * sin(pi * u(t)) * sin(2 * pi * freqHz * elapsedSec) * exp(-elapsedSec / decay)`
+ * where `u(t)` places the peak amplitude at `peakPos` (`positionAlongLine`) while
+ * keeping endpoints pinned at 0. Returns a straight `[a, b]` segment when inactive.
  */
 export function buildVibratingStringPoints(
   a: Vec2,
   b: Vec2,
-  energy: number,
+  ampPx: number,
   elapsedSec: number,
-  pointCount: number = CONFIG.energy.stringWavePoints,
+  peakPos = HALF,
+  pointCount: number = CONFIG.vibration.wavePoints,
 ): Vec2[] {
-  const safeEnergy = clampUnit(energy);
-  if (safeEnergy <= CONFIG.math.epsilon || pointCount < 2) {
+  const timeSec = Math.max(0, elapsedSec);
+  const decayingAmp = ampPx * Math.exp(-timeSec / CONFIG.vibration.decaySeconds);
+  if (ampPx <= CONFIG.math.epsilon || decayingAmp < MIN_VIBRATION_AMP_PX || pointCount < 2) {
     return [a, b];
   }
 
@@ -66,17 +73,19 @@ export function buildVibratingStringPoints(
     return [a, b];
   }
 
-  const timeSec = Math.max(0, elapsedSec);
-  const amp = CONFIG.energy.stringWaveAmpPx * safeEnergy;
-  const timeEnvelope =
-    Math.sin(CONFIG.energy.stringWaveFreqRadPerSec * timeSec) *
-    Math.exp(-CONFIG.energy.stringWaveDecayPerSec * timeSec);
+  const clampedPeak = Math.max(PEAK_MIN, Math.min(PEAK_MAX, peakPos));
+  const omega = Math.PI * 2 * CONFIG.vibration.freqHz;
+  const wave = decayingAmp * Math.sin(omega * timeSec);
 
   const points: Vec2[] = [];
   const lastIdx = pointCount - 1;
   for (let i = 0; i < pointCount; i += 1) {
     const t = i / lastIdx;
-    const displacement = amp * Math.sin(Math.PI * t) * timeEnvelope;
+    const u =
+      t <= clampedPeak
+        ? HALF * (t / clampedPeak)
+        : HALF + HALF * ((t - clampedPeak) / (1 - clampedPeak));
+    const displacement = wave * Math.sin(Math.PI * u);
     points.push(add(lerp(a, b, t), scale(unitPerp, displacement)));
   }
   return points;

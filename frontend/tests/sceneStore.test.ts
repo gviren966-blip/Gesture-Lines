@@ -97,20 +97,25 @@ describe('sceneStore and lineModel', () => {
       b: { x: 0.8, y: 0.5 },
     });
 
-    // Release commits line with energy = 1.
+    // Release commits line with energy = 1 and permanent guitarNote.
     useSceneStore
       .getState()
       .processHands([h1, hand('h2', 'right', 0.8, 0.5, false)], 132, viewport);
     expect(useSceneStore.getState().lines).toHaveLength(1);
     expect(useSceneStore.getState().lines[0]?.energy).toBe(1);
+    expect(useSceneStore.getState().lines[0]?.guitarNote?.frequencyHz).toBeCloseTo(82.41, 2);
 
-    // Decay energy down, then pluck with moving fingertip to restore energy = 1.
+    // Clear queued audio events, decay energy, then pluck with non-pinching moving fingertip.
+    expect(useSceneStore.getState().consumePendingAudioEvents().commits).toHaveLength(1);
     useSceneStore.getState().tick(CONFIG.energy.decaySeconds, 2700);
     expect(useSceneStore.getState().lines[0]?.energy).toBe(0);
 
     useSceneStore.getState().processHands([hand('h1', 'left', 0.5, 0.4, false)], 2800, viewport);
     useSceneStore.getState().processHands([hand('h1', 'left', 0.5, 0.6, false)], 2816, viewport);
-    expect(useSceneStore.getState().lines[0]?.energy).toBe(1);
+    const pluckedLine = useSceneStore.getState().lines[0];
+    expect(pluckedLine?.energy).toBeGreaterThan(0.5);
+    expect(pluckedLine?.vibrationPeakAmpPx).toBeGreaterThan(0);
+    expect(useSceneStore.getState().consumePendingAudioEvents().plucks).toHaveLength(1);
 
     // Start another stretch and verify Esc cancelLiveLine resets cleanly.
     useSceneStore.getState().processHands([h1, h2], 3000, viewport);

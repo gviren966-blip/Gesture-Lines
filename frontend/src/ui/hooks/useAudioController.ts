@@ -4,10 +4,10 @@ import { MicAnalyser } from '@/audio/micAnalyser';
 import { SoundEffects } from '@/audio/sfx';
 import { SfxFrameBridge } from '@/audio/sfxBridge';
 import { CONFIG } from '@/core/config';
-import type { Line, TrackedHand } from '@/core/types';
+import type { Line } from '@/core/types';
 import { MicSource } from '@/input/micSource';
 import { SpeechCommandController, type VoiceCommand } from '@/input/speechCommands';
-import type { LineIntersection } from '@/scene/intersections';
+import type { PluckEvent } from '@/scene/pluck';
 import { useSceneStore } from '@/scene/sceneStore';
 import { useAudioStore } from '@/ui/hooks/useAudioStore';
 import { useSettingsStore } from '@/ui/hooks/useSettingsStore';
@@ -23,10 +23,11 @@ export interface AudioController {
   readonly acquireRecordingAudio: () => Promise<MediaStream | null>;
   readonly releaseRecordingAudio: () => void;
   readonly stepAudioFrame: (
-    hands: readonly TrackedHand[],
     lines: readonly Line[],
     liveLine: CommittedLineEndpoints | null,
-    intersections: readonly LineIntersection[],
+    plucks: readonly PluckEvent[],
+    commits: readonly Line[],
+    dtSeconds: number,
     nowMs: number,
   ) => number;
 }
@@ -177,22 +178,22 @@ export function useAudioController(
 
   const stepAudioFrame = useCallback(
     (
-      hands: readonly TrackedHand[],
       lines: readonly Line[],
       liveLine: CommittedLineEndpoints | null,
-      intersections: readonly LineIntersection[],
+      plucks: readonly PluckEvent[],
+      commits: readonly Line[],
+      dtSeconds: number,
       nowMs: number,
     ): number => {
       if (sfxRef.current) {
         const { strumStaggerMs, pluckEnabled } = useSettingsStore.getState();
         bridgeRef.current.step(
           sfxRef.current,
-          hands,
           lines,
           liveLine,
-          intersections,
-          useSceneStore.getState().lastPluck,
-          nowMs,
+          plucks,
+          commits,
+          dtSeconds,
           strumStaggerMs,
           pluckEnabled,
         );

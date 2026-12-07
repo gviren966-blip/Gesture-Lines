@@ -1,19 +1,33 @@
 import { describe, expect, it, vi } from 'vitest';
-import { CONFIG } from '@/core/config';
 import type { AudioEngine } from '@/audio/audioEngine';
-import { lengthToStretchHz, quantizePentatonicHz, SoundEffects, xToStereoPan } from '@/audio/sfx';
+import { SoundEffects, xToStereoPan } from '@/audio/sfx';
+import { SfxFrameBridge } from '@/audio/sfxBridge';
+import { assignGuitarNote } from '@/core/audio/guitarTuning';
+import { CONFIG } from '@/core/config';
+import { createLine } from '@/scene/lineModel';
 
 function makeMockAudioContext(): {
   ctx: AudioContext;
+  bufferSources: Array<{
+    start: ReturnType<typeof vi.fn>;
+    stop: ReturnType<typeof vi.fn>;
+  }>;
   oscillators: Array<{
+    type: OscillatorType;
     stop: ReturnType<typeof vi.fn>;
     frequency: {
       setValueAtTime: ReturnType<typeof vi.fn>;
       setTargetAtTime: ReturnType<typeof vi.fn>;
     };
   }>;
+  createBufferMock: ReturnType<typeof vi.fn>;
 } {
+  const bufferSources: Array<{
+    start: ReturnType<typeof vi.fn>;
+    stop: ReturnType<typeof vi.fn>;
+  }> = [];
   const oscillators: Array<{
+    type: OscillatorType;
     stop: ReturnType<typeof vi.fn>;
     frequency: {
       setValueAtTime: ReturnType<typeof vi.fn>;
@@ -30,23 +44,29 @@ function makeMockAudioContext(): {
     cancelScheduledValues: vi.fn(),
   });
 
+  const createBufferMock = vi.fn((_ch: number, len: number) => ({
+    sampleRate: 48000,
+    getChannelData: () => new Float32Array(len),
+  }));
+
   const ctx = {
     currentTime: 10,
     sampleRate: 48000,
     state: 'running',
-    createBuffer: vi.fn((_ch: number, len: number) => ({
-      sampleRate: 48000,
-      getChannelData: () => new Float32Array(len),
-    })),
-    createBufferSource: vi.fn(() => ({
-      buffer: null,
-      connect: vi.fn(),
-      start: vi.fn(),
-      stop: vi.fn(),
-    })),
+    createBuffer: createBufferMock,
+    createBufferSource: vi.fn(() => {
+      const src = {
+        buffer: null,
+        connect: vi.fn(),
+        start: vi.fn(),
+        stop: vi.fn(),
+      };
+      bufferSources.push(src);
+      return src as unknown as AudioBufferSourceNode;
+    }),
     createOscillator: vi.fn(() => {
       const osc = {
-        type: 'sine',
+        type: 'sine' as OscillatorType,
         frequency: param(),
         connect: vi.fn(),
         start: vi.fn(),
@@ -71,49 +91,60 @@ function makeMockAudioContext(): {
     })),
   } as unknown as AudioContext;
 
-  return { ctx, oscillators };
+  return { ctx, bufferSources, oscillators, createBufferMock };
 }
 
-describe('sfx synthesis and pentatonic helpers', () => {
-  it('quantizes pentatonic pitch inversely to line length and clamps pan', () => {
-    const longHz = quantizePentatonicHz(1.0);
-    const shortHz = quantizePentatonicHz(0.0);
-    expect(longHz).toBeCloseTo(CONFIG.audio.rootNoteHz, 6);
-    expect(shortHz).toBeGreaterThan(longHz);
-
-    expect(lengthToStretchHz(1)).toBeCloseTo(CONFIG.audio.stretchMinHz, 6);
-    expect(lengthToStretchHz(0)).toBeCloseTo(CONFIG.audio.stretchMaxHz, 6);
+describe('SoundEffects (guitar tuning + Karplus-Strong cache)', () => {
+  it('maps X to stereo pan and lazily caches (string, fret) Karplus-Strong AudioBuffers', () => {
     expect(xToStereoPan(0)).toBe(-1);
     expect(xToStereoPan(0.5)).toBe(0);
     expect(xToStereoPan(1)).toBe(1);
-  });
 
-  it('produces no audio before AudioEngine is ready and steals oldest voice past maxPolyphony', () => {
-    const { ctx, oscillators } = makeMockAudioContext();
-    let ready = false;
+    const { ctx, bufferSources, createBufferMock } = makeMockAudioContext();
     const engine = {
-      isReady: () => ready,
-      getContext: () => (ready ? ctx : null),
-      getOutputBus: () => (ready ? ({} as AudioNode) : null),
+      isReady: () => true,
+      getContext: () => ctx,
+      getOutputBus: () => ({}) as AudioNode,
     } as unknown as AudioEngine;
 
     const sfx = new SoundEffects(engine);
-    sfx.playPinchClick();
-    sfx.playPluck({ lengthNorm: 0.5, pan: 0, speed: 1 });
-    expect(oscillators).toHaveLength(0);
+    const openE = assignGuitarNote([], { x: 0.1, y: 0.5 }, { x: 0.9, y: 0.5 });
 
-    ready = true;
-    for (let i = 0; i < CONFIG.audio.maxPolyphony + 2; i += 1) {
-      sfx.playPluck({ lengthNorm: 0.3, pan: 0.2, speed: 0.8 });
-    }
-    expect(oscillators).toHaveLength(CONFIG.audio.maxPolyphony + 2);
-    // The oldest 2 voices were stolen with early stop calls (plus normal stop at end).
-    expect(oscillators[0]?.stop).toHaveBeenCalledTimes(2);
-    expect(oscillators[1]?.stop).toHaveBeenCalledTimes(2);
-    expect(oscillators[2]?.stop).toHaveBeenCalledTimes(1);
+    // Triggering the same string note 3 times should allocate & render its AudioBuffer only ONCE.
+    sfx.playPluck({ note: openE, positionAlongLine: 0.2, pan: 0, strength: 0.8 });
+    sfx.playPluck({ note: openE, positionAlongLine: 0.5, pan: 0.2, strength: 0.4 });
+    sfx.playPluck({ note: openE, positionAlongLine: 0.8, pan: -0.2, strength: 0.9 });
+    expect(createBufferMock).toHaveBeenCalledTimes(1);
+    expect(bufferSources).toHaveLength(3);
   });
 
-  it('updates stretch tone via setTargetAtTime and stops all voices + drone + reverb on setEnabled(false)', () => {
+  it('steals the quietest voice when exceeding maxPolyphony', () => {
+    const { ctx, bufferSources } = makeMockAudioContext();
+    const engine = {
+      isReady: () => true,
+      getContext: () => ctx,
+      getOutputBus: () => ({}) as AudioNode,
+    } as unknown as AudioEngine;
+
+    const sfx = new SoundEffects(engine);
+    const note = assignGuitarNote([], { x: 0.1, y: 0.5 }, { x: 0.9, y: 0.5 });
+
+    // Voice 0..1 loud, voice 2 very soft, voices 3..7 loud -> 9th voice should steal voice 2!
+    for (let i = 0; i < CONFIG.audio.maxPolyphony; i += 1) {
+      sfx.playPluck({
+        note,
+        positionAlongLine: 0.5,
+        pan: 0,
+        strength: i === 2 ? 0.25 : 1.0,
+      });
+    }
+    expect(bufferSources[2]?.stop).toHaveBeenCalledTimes(1);
+    sfx.playPluck({ note, positionAlongLine: 0.5, pan: 0, strength: 0.9 });
+    expect(bufferSources[2]?.stop).toHaveBeenCalledTimes(2);
+    expect(bufferSources[0]?.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it('plays quantized sine+triangle stretch glide, E2+B2 sine drone, and stops all cleanly on off', () => {
     const { ctx, oscillators } = makeMockAudioContext();
     const setSfxMuted = vi.fn();
     const engine = {
@@ -124,18 +155,68 @@ describe('sfx synthesis and pentatonic helpers', () => {
     } as unknown as AudioEngine;
 
     const sfx = new SoundEffects(engine);
-    sfx.updateStretchTone(0.5);
-    sfx.updateDrone(1.5);
-    sfx.playPluck({ lengthNorm: 0.4, pan: 0, speed: 0.9, delayMs: 40 });
-    expect(oscillators).toHaveLength(4); // 1 stretch + 2 drone (root+oct) + 1 pluck
+    sfx.updateStretchTone(0.5, 0.4);
+    sfx.updateDrone(1.2);
+    expect(oscillators).toHaveLength(4); // stretch sine + triangle, drone E2 + B2 sines
+    expect(oscillators.some((o) => o.type === 'sawtooth')).toBe(false);
 
     sfx.setEnabled(false);
     expect(setSfxMuted).toHaveBeenCalledWith(true);
     for (const osc of oscillators) {
       expect(osc.stop).toHaveBeenCalled();
     }
+  });
 
-    sfx.playCommitZap();
-    expect(oscillators).toHaveLength(4);
+  it('staggers left-to-right plucks in SfxFrameBridge when multiple lines are strummed', () => {
+    const playPluck = vi.fn();
+    const playCommitPluck = vi.fn();
+    const sfx = {
+      updateStretchTone: vi.fn(),
+      stopStretchTone: vi.fn(),
+      playCommitPluck,
+      playPluck,
+      updateDrone: vi.fn(),
+    } as unknown as SoundEffects;
+
+    const lRight = createLine({ x: 0.7, y: 0.2 }, { x: 0.9, y: 0.8 }, 0, 100, 'lr');
+    const lLeft = createLine({ x: 0.1, y: 0.2 }, { x: 0.3, y: 0.8 }, 1, 100, 'll');
+    const bridge = new SfxFrameBridge();
+
+    bridge.step(
+      sfx,
+      [lRight, lLeft],
+      null,
+      [
+        {
+          lineId: 'lr',
+          handId: 'h1',
+          fingerIndex: 8,
+          positionAlongLine: 0.5,
+          strength: 0.7,
+          point: { x: 0.8, y: 0.5 },
+          timestamp: 100,
+        },
+        {
+          lineId: 'll',
+          handId: 'h1',
+          fingerIndex: 8,
+          positionAlongLine: 0.5,
+          strength: 0.5,
+          point: { x: 0.2, y: 0.5 },
+          timestamp: 100,
+        },
+      ],
+      [],
+      1 / 60,
+      20,
+      true,
+    );
+
+    expect(playPluck).toHaveBeenCalledTimes(2);
+    const firstArg = playPluck.mock.calls[0]?.[0] as { pan?: number; delayMs?: number };
+    const secondArg = playPluck.mock.calls[1]?.[0] as { pan?: number; delayMs?: number };
+    expect(firstArg.pan).toBeLessThan(secondArg.pan ?? 1);
+    expect(firstArg.delayMs).toBe(0);
+    expect(secondArg.delayMs).toBe(20);
   });
 });

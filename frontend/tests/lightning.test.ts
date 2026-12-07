@@ -8,7 +8,7 @@ import {
   quantizeArcSeed,
 } from '@/render/lightning';
 
-describe('lightning and string vibration', () => {
+describe('lightning and 32-point string vibration', () => {
   it('buildLightningArc is deterministic per seed and empty at energy 0', () => {
     const a = { x: 100, y: 200 };
     const b = { x: 500, y: 200 };
@@ -26,24 +26,41 @@ describe('lightning and string vibration', () => {
     expect(quantizeArcSeed(1000, 7)).not.toBe(quantizeArcSeed(1050, 7));
   });
 
-  it('buildVibratingStringPoints returns 24 displaced points when energized and straight line at 0', () => {
+  it('buildVibratingStringPoints renders 32 points with peak at positionAlongLine and decays to straight line', () => {
     const a = { x: 50, y: 100 };
     const b = { x: 450, y: 100 };
 
-    const straight = buildVibratingStringPoints(a, b, 0, 0.1);
-    expect(straight).toEqual([a, b]);
+    expect(buildVibratingStringPoints(a, b, 0, 0.1)).toEqual([a, b]);
 
-    const wave = buildVibratingStringPoints(a, b, 1, 0.04);
-    expect(wave).toHaveLength(CONFIG.energy.stringWavePoints);
-    expect(wave[0]).toEqual(a);
-    expect(wave[wave.length - 1]).toEqual(b);
+    // At freqHz = 9 Hz, t = 1/(4*9) = ~0.0278s reaches peak sin(2*pi*9*t) = 1.
+    const peakTimeSec = 1 / (4 * CONFIG.vibration.freqHz);
+    const leftPluckWave = buildVibratingStringPoints(
+      a,
+      b,
+      CONFIG.vibration.maxAmpPx,
+      peakTimeSec,
+      0.2,
+    );
+    expect(leftPluckWave).toHaveLength(CONFIG.vibration.wavePoints);
+    expect(leftPluckWave[0]).toEqual(a);
+    expect(leftPluckWave[leftPluckWave.length - 1]).toEqual(b);
 
-    const maxDeviation = Math.max(...wave.map((pt) => pointToSegmentDistance(pt, a, b)));
-    expect(maxDeviation).toBeGreaterThan(0.5);
+    let peakIdx = 0;
+    let peakDev = 0;
+    leftPluckWave.forEach((pt, idx) => {
+      const dev = pointToSegmentDistance(pt, a, b);
+      if (dev > peakDev) {
+        peakDev = dev;
+        peakIdx = idx;
+      }
+    });
+    expect(peakDev).toBeGreaterThan(10);
+    // Peak should occur near 20% along the 32-point polyline rather than 50%.
+    expect(peakIdx / (leftPluckWave.length - 1)).toBeLessThan(0.32);
 
-    const later = buildVibratingStringPoints(a, b, 1, 1.5);
+    const later = buildVibratingStringPoints(a, b, CONFIG.vibration.maxAmpPx, 3.0, 0.2);
     const laterDeviation = Math.max(...later.map((pt) => pointToSegmentDistance(pt, a, b)));
-    expect(laterDeviation).toBeLessThan(maxDeviation);
+    expect(laterDeviation).toBeLessThan(peakDev);
   });
 
   it('drawLightningArc skips drawing at energy 0 and uses 3 lighter passes when energized', () => {

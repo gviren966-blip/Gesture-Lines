@@ -93,12 +93,9 @@ export function useInputPipeline(
         (frame) => {
           setFrame(frame.hands, frame.fps);
           const pluckOn = useSettingsStore.getState().pluckEnabled;
-          const sceneHands = pluckOn
-            ? frame.hands
-            : frame.hands.map((h) => ({ ...h, landmarks: [] }));
           useSceneStore
             .getState()
-            .processHands(sceneHands, frame.timestampMs, canvasSizeRef.current);
+            .processHands(frame.hands, frame.timestampMs, canvasSizeRef.current, pluckOn);
           syncLineCap(useSettingsStore.getState().lineCountCap);
         },
         (modelErr) => {

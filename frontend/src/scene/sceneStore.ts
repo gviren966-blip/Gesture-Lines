@@ -1,5 +1,7 @@
 import { create } from 'zustand';
 import type { LineInput, LineRead } from '@/api/client';
+import { assignGuitarNote } from '@/core/audio/guitarTuning';
+import { CONFIG } from '@/core/config';
 import type { GesturePhase, Line, TrackedHand, Vec2 } from '@/core/types';
 import { createIntersectionCache, type LineIntersection } from '@/scene/intersections';
 import {
@@ -30,19 +32,26 @@ export interface SceneStoreState {
   clear: () => void;
   loadFromDTO: (dtos: readonly LineRead[]) => void;
   toDTO: () => LineInput[];
-  exciteLine: (id: string) => void;
+  exciteLine: (id: string, strength?: number, positionAlongLine?: number) => void;
   tick: (dtSeconds: number, nowMs: number) => void;
   processHands: (
     hands: readonly TrackedHand[],
     timestampMs: number,
     viewport: ViewportSize,
+    pluckEnabled?: boolean,
   ) => void;
+  consumePendingAudioEvents: () => {
+    readonly plucks: readonly PluckEvent[];
+    readonly commits: readonly Line[];
+  };
   cancelLiveLine: () => void;
 }
 
 const intersectionCache = createIntersectionCache();
 const gestureMachine = new GestureMachine();
 const pluckDetector = new PluckDetector();
+let pendingPlucks: PluckEvent[] = [];
+let pendingCommits: Line[] = [];
 
 /** Shared Zustand store holding all scene lines and gesture state (free of DOM/render logic). */
 export const useSceneStore = create<SceneStoreState>((set, get) => ({
@@ -55,8 +64,10 @@ export const useSceneStore = create<SceneStoreState>((set, get) => ({
 
   add: (a, b, nowMs = performance.now()) => {
     const { lines, nextHueIndex } = get();
-    const created = createLine(a, b, nextHueIndex, nowMs);
+    const note = assignGuitarNote(lines, a, b);
+    const created = createLine(a, b, nextHueIndex, nowMs, undefined, note);
     const updated = appendLineWithEviction(lines, created, nowMs);
+    pendingCommits.push(created);
     set({
       lines: updated,
       intersections: intersectionCache.get(updated),
@@ -91,6 +102,8 @@ export const useSceneStore = create<SceneStoreState>((set, get) => ({
     gestureMachine.cancel();
     pluckDetector.reset();
     intersectionCache.reset();
+    pendingPlucks = [];
+    pendingCommits = [];
     set({
       lines: [],
       liveLine: null,
@@ -104,6 +117,8 @@ export const useSceneStore = create<SceneStoreState>((set, get) => ({
   loadFromDTO: (dtos) => {
     gestureMachine.cancel();
     pluckDetector.reset();
+    pendingPlucks = [];
+    pendingCommits = [];
     const loaded = linesFromDTO(dtos);
     const maxHue = loaded.reduce((acc, item) => Math.max(acc, item.hueIndex + 1), 0);
     set({
@@ -118,8 +133,19 @@ export const useSceneStore = create<SceneStoreState>((set, get) => ({
 
   toDTO: () => linesToDTO(get().lines),
 
-  exciteLine: (id) => {
-    const updated = get().lines.map((line) => (line.id === id ? { ...line, energy: 1 } : line));
+  exciteLine: (id, strength = 1, positionAlongLine = 0.5) => {
+    const clampedStrength = Math.max(CONFIG.pluck.minStrength, Math.min(1, strength));
+    const updated = get().lines.map((line) =>
+      line.id === id
+        ? {
+            ...line,
+            energy: Math.max(line.energy, 0.55 + 0.45 * clampedStrength),
+            vibrationPeakAmpPx: CONFIG.vibration.maxAmpPx * clampedStrength,
+            vibrationPeakPos: Math.max(0, Math.min(1, positionAlongLine)),
+            vibrationElapsedSec: 0,
+          }
+        : line,
+    );
     set({ lines: updated });
   },
 
@@ -135,7 +161,7 @@ export const useSceneStore = create<SceneStoreState>((set, get) => ({
     });
   },
 
-  processHands: (hands, timestampMs, viewport) => {
+  processHands: (hands, timestampMs, viewport, pluckEnabled = CONFIG.pluck.pluckEnabled) => {
     const step = gestureMachine.step(hands, timestampMs, viewport);
     const committedEvents = step.events.filter((ev) => ev.type === 'commit');
 
@@ -144,17 +170,43 @@ export const useSceneStore = create<SceneStoreState>((set, get) => ({
     }
 
     const currentLines = get().lines;
-    const plucks = pluckDetector.step(hands, currentLines, timestampMs);
+    const plucks = pluckDetector.step(hands, currentLines, timestampMs, viewport, {
+      enabled: pluckEnabled,
+      fingertips: CONFIG.pluck.fingertips,
+      touchRadiusPx: CONFIG.pluck.touchRadiusPx,
+      maxSpeedPxPerSec: CONFIG.pluck.maxSpeedPxPerSec,
+      minStrength: CONFIG.pluck.minStrength,
+      debounceMs: CONFIG.pluck.debounceMs,
+    });
+
     let nextLines = currentLines;
     if (plucks.length > 0) {
-      const pluckedIds = new Set(plucks.map((p) => p.lineId));
-      nextLines = currentLines.map((line) =>
-        pluckedIds.has(line.id) ? { ...line, energy: 1 } : line,
-      );
+      pendingPlucks.push(...plucks);
+      const hitByLineId = new Map<string, PluckEvent>();
+      for (const pluck of plucks) {
+        const existing = hitByLineId.get(pluck.lineId);
+        if (!existing || pluck.strength >= existing.strength) {
+          hitByLineId.set(pluck.lineId, pluck);
+        }
+      }
+      nextLines = currentLines.map((line) => {
+        const hit = hitByLineId.get(line.id);
+        if (!hit) {
+          return line;
+        }
+        return {
+          ...line,
+          energy: Math.max(line.energy, 0.55 + 0.45 * hit.strength),
+          vibrationPeakAmpPx: CONFIG.vibration.maxAmpPx * hit.strength,
+          vibrationPeakPos: hit.positionAlongLine,
+          vibrationElapsedSec: 0,
+        };
+      });
     }
 
     const prev = get();
     if (
+      plucks.length === 0 &&
       nextLines === prev.lines &&
       step.liveLine === prev.liveLine &&
       step.phase === prev.gesturePhase
@@ -168,6 +220,16 @@ export const useSceneStore = create<SceneStoreState>((set, get) => ({
       gesturePhase: step.phase,
       lastPluck: plucks[plucks.length - 1] ?? prev.lastPluck,
     });
+  },
+
+  consumePendingAudioEvents: () => {
+    if (pendingPlucks.length === 0 && pendingCommits.length === 0) {
+      return { plucks: [], commits: [] };
+    }
+    const result = { plucks: pendingPlucks, commits: pendingCommits };
+    pendingPlucks = [];
+    pendingCommits = [];
+    return result;
   },
 
   cancelLiveLine: () => {

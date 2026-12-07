@@ -3,8 +3,15 @@ import { CONFIG } from '@/core/config';
 import type { Landmark, TrackedHand, Vec2 } from '@/core/types';
 import { createLine } from '@/scene/lineModel';
 import { PluckDetector } from '@/scene/pluck';
+import { rawDetectionToMirrored } from '@/vision/handPostProcessor';
 
-function makeHand(id: string, overrides: Readonly<Record<number, Vec2>>): TrackedHand {
+const VIEWPORT = { width: 1280, height: 720 };
+
+function makeHand(
+  id: string,
+  overrides: Readonly<Record<number, Vec2>>,
+  isPinching = false,
+): TrackedHand {
   const landmarks: Landmark[] = Array.from({ length: 21 }, () => ({ x: 0, y: 0, z: 0 }));
   for (const [idxStr, pos] of Object.entries(overrides)) {
     landmarks[Number(idxStr)] = { x: pos.x, y: pos.y, z: 0 };
@@ -18,108 +25,150 @@ function makeHand(id: string, overrides: Readonly<Record<number, Vec2>>): Tracke
     thumbTip: thumb,
     indexTip: index,
     pinchMidpoint: index,
-    pinchRatio: 0.6,
-    isPinching: false,
+    pinchRatio: isPinching ? 0.18 : 0.6,
+    isPinching,
     confidence: 0.95,
   };
 }
 
-describe('PluckDetector', () => {
-  it('detects all five configured fingertips and reports normalized speed and positionAlongLine', () => {
+describe('PluckDetector (swept pixel-space detection)', () => {
+  it('detects a fast swipe across a line in pixel space for fingers 8, 12, 16, 20', () => {
     const detector = new PluckDetector();
     const line = createLine({ x: 0.2, y: 0.5 }, { x: 0.8, y: 0.5 }, 0, 100, 'l1');
+    expect(CONFIG.pluck.fingertips).toEqual([8, 12, 16, 20]);
 
     for (const finger of CONFIG.pluck.fingertips) {
       detector.reset();
-      detector.step([makeHand('h1', { [finger]: { x: 0.5, y: 0.4 } })], [line], 1000);
+      detector.step([makeHand('h1', { [finger]: { x: 0.5, y: 0.1 } })], [line], 1000, VIEWPORT);
+      // Fast sweep skipping completely past the line in a single frame.
       const events = detector.step(
-        [makeHand('h1', { [finger]: { x: 0.5, y: 0.6 } })],
+        [makeHand('h1', { [finger]: { x: 0.5, y: 0.9 } })],
         [line],
         1016,
+        VIEWPORT,
       );
       expect(events).toHaveLength(1);
       expect(events[0]?.lineId).toBe('l1');
       expect(events[0]?.fingerIndex).toBe(finger);
       expect(events[0]?.positionAlongLine).toBeCloseTo(0.5, 6);
-      expect(events[0]?.speed).toBeGreaterThan(0);
-      expect(events[0]?.speed).toBeLessThanOrEqual(1);
-      expect(events[0]?.timestamp).toBe(1016);
+      expect(events[0]?.strength).toBeGreaterThanOrEqual(CONFIG.pluck.minStrength);
+      expect(events[0]?.strength).toBeLessThanOrEqual(1);
     }
   });
 
-  it('ignores resting or slow fingertips below velocity threshold', () => {
+  it('triggers a slow touch within touchRadiusPx with minimum strength >= 0.25', () => {
     const detector = new PluckDetector();
     const line = createLine({ x: 0.2, y: 0.5 }, { x: 0.8, y: 0.5 }, 0, 100, 'l1');
 
-    detector.step([makeHand('h1', { 8: { x: 0.5, y: 0.5 } })], [line], 1000);
-    const events = detector.step([makeHand('h1', { 8: { x: 0.5, y: 0.501 } })], [line], 1100);
-    expect(events).toEqual([]);
-  });
-
-  it('debounces consecutive plucks per line for >= 250ms', () => {
-    const detector = new PluckDetector();
-    const line = createLine({ x: 0.2, y: 0.5 }, { x: 0.8, y: 0.5 }, 0, 100, 'l1');
-
-    detector.step([makeHand('h1', { 8: { x: 0.4, y: 0.4 } })], [line], 1000);
-    expect(detector.step([makeHand('h1', { 8: { x: 0.4, y: 0.6 } })], [line], 1016)).toHaveLength(
-      1,
-    );
-    expect(detector.step([makeHand('h1', { 8: { x: 0.4, y: 0.4 } })], [line], 1116)).toEqual([]);
-
-    const second = detector.step(
-      [makeHand('h1', { 8: { x: 0.4, y: 0.6 } })],
+    // Move gently from ~25px above to ~10px above (< touchRadiusPx = 20px), without crossing.
+    detector.step([makeHand('h1', { 8: { x: 0.5, y: 0.5 - 25 / 720 } })], [line], 1000, VIEWPORT);
+    const events = detector.step(
+      [makeHand('h1', { 8: { x: 0.5, y: 0.5 - 10 / 720 } })],
       [line],
-      1016 + CONFIG.pluck.debounceMs,
+      1100,
+      VIEWPORT,
     );
-    expect(second).toHaveLength(1);
+    expect(events).toHaveLength(1);
+    expect(events[0]?.strength).toBeCloseTo(CONFIG.pluck.minStrength, 6);
   });
 
-  it('emits events for two lines crossed by a single finger sweep in one frame', () => {
+  it('crosses two lines in one swipe and ignores fingers that never touch', () => {
     const detector = new PluckDetector();
     const l1 = createLine({ x: 0.1, y: 0.4 }, { x: 0.9, y: 0.4 }, 0, 100, 'l1');
     const l2 = createLine({ x: 0.1, y: 0.6 }, { x: 0.9, y: 0.6 }, 1, 100, 'l2');
 
-    detector.step([makeHand('h1', { 8: { x: 0.5, y: 0.3 } })], [l1, l2], 1000);
-    const events = detector.step([makeHand('h1', { 8: { x: 0.5, y: 0.7 } })], [l1, l2], 1020);
+    // Never touches: moving parallel far above both lines.
+    detector.step([makeHand('h1', { 8: { x: 0.2, y: 0.1 } })], [l1, l2], 900, VIEWPORT);
+    expect(
+      detector.step([makeHand('h1', { 8: { x: 0.8, y: 0.1 } })], [l1, l2], 920, VIEWPORT),
+    ).toEqual([]);
+
+    detector.reset();
+    detector.step([makeHand('h1', { 8: { x: 0.5, y: 0.3 } })], [l1, l2], 1000, VIEWPORT);
+    const events = detector.step(
+      [makeHand('h1', { 8: { x: 0.5, y: 0.7 } })],
+      [l1, l2],
+      1020,
+      VIEWPORT,
+    );
     expect(events.map((e) => e.lineId)).toEqual(['l1', 'l2']);
-    expect(events.every((e) => e.fingerIndex === 8)).toBe(true);
   });
 
-  it('emits one event per finger when two fingers cross the same line in one frame', () => {
+  it('excludes pinching hands so stretching never plucks by accident', () => {
     const detector = new PluckDetector();
     const line = createLine({ x: 0.1, y: 0.5 }, { x: 0.9, y: 0.5 }, 0, 100, 'l1');
 
     detector.step(
-      [makeHand('h1', { 8: { x: 0.3, y: 0.4 }, 12: { x: 0.7, y: 0.4 } })],
+      [makeHand('h1', { 8: { x: 0.5, y: 0.3 }, 12: { x: 0.5, y: 0.3 } }, true)],
       [line],
       1000,
+      VIEWPORT,
     );
-    const events = detector.step(
-      [makeHand('h1', { 8: { x: 0.3, y: 0.6 }, 12: { x: 0.7, y: 0.6 } })],
+    const duringPinch = detector.step(
+      [makeHand('h1', { 8: { x: 0.5, y: 0.7 }, 12: { x: 0.5, y: 0.7 } }, true)],
       [line],
       1016,
+      VIEWPORT,
     );
-    expect(events).toHaveLength(2);
-    expect(events.map((e) => e.fingerIndex)).toEqual([8, 12]);
-    expect(events[0]?.positionAlongLine).toBeCloseTo(0.25, 6);
-    expect(events[1]?.positionAlongLine).toBeCloseTo(0.75, 6);
+    expect(duringPinch).toEqual([]);
+
+    // Releasing pinch on a frame far away resets stale pinch trail rather than sweeping across.
+    const releaseFrame = detector.step(
+      [makeHand('h1', { 8: { x: 0.5, y: 0.9 } }, false)],
+      [line],
+      1032,
+      VIEWPORT,
+    );
+    expect(releaseFrame).toEqual([]);
   });
 
-  it('emits nothing when pluckEnabled is false', () => {
+  it('works cleanly in mirrored space from raw landmarks and debounces per (line, finger)', () => {
     const detector = new PluckDetector();
-    const line = createLine({ x: 0.2, y: 0.5 }, { x: 0.8, y: 0.5 }, 0, 100, 'l1');
-    const disabled = {
-      enabled: false,
-      fingertips: CONFIG.pluck.fingertips,
-      hitThresholdNorm: CONFIG.pluck.hitThresholdNorm,
-      minSpeedNormPerSec: CONFIG.pluck.minSpeedNormPerSec,
-      maxSpeedNormPerSec: CONFIG.pluck.maxSpeedNormPerSec,
-      debounceMs: CONFIG.pluck.debounceMs,
+    const rightLine = createLine({ x: 0.65, y: 0.5 }, { x: 0.95, y: 0.5 }, 0, 100, 'l1');
+
+    const rawFrame = (y: number) => {
+      const rawLm: Landmark[] = Array.from({ length: 21 }, () => ({ x: 0.2, y, z: 0 }));
+      return rawDetectionToMirrored({ handedness: 'Right', confidence: 0.95, landmarks: rawLm });
     };
 
-    detector.step([makeHand('h1', { 8: { x: 0.5, y: 0.4 } })], [line], 1000, disabled);
-    expect(
-      detector.step([makeHand('h1', { 8: { x: 0.5, y: 0.6 } })], [line], 1016, disabled),
-    ).toEqual([]);
+    const m1 = rawFrame(0.3);
+    const m2 = rawFrame(0.7);
+    detector.step(
+      [makeHand('h1', { 8: m1.landmarks[8] ?? { x: 0, y: 0 } })],
+      [rightLine],
+      1000,
+      VIEWPORT,
+    );
+    const hit1 = detector.step(
+      [
+        makeHand('h1', {
+          8: m2.landmarks[8] ?? { x: 0, y: 0 },
+          12: m1.landmarks[12] ?? { x: 0, y: 0 },
+        }),
+      ],
+      [rightLine],
+      1016,
+      VIEWPORT,
+    );
+    expect(hit1).toHaveLength(1);
+    expect(hit1[0]?.fingerIndex).toBe(8);
+
+    // Same finger < 120ms is debounced; different finger 12 fires independently.
+    const hit2 = detector.step(
+      [makeHand('h1', { 8: { x: 0.8, y: 0.3 }, 12: { x: 0.8, y: 0.7 } })],
+      [rightLine],
+      1032,
+      VIEWPORT,
+    );
+    expect(hit2.map((e) => e.fingerIndex)).toEqual([12]);
+
+    // After debounceMs (120ms), finger 8 plucks again.
+    const hit3 = detector.step(
+      [makeHand('h1', { 8: { x: 0.8, y: 0.7 } })],
+      [rightLine],
+      1016 + CONFIG.pluck.debounceMs,
+      VIEWPORT,
+    );
+    expect(hit3.map((e) => e.fingerIndex)).toEqual([8]);
   });
 });

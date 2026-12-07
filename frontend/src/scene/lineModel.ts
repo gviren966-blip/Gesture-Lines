@@ -1,4 +1,5 @@
 import type { LineInput, LineRead } from '@/api/client';
+import { assignGuitarNote, type GuitarNoteAssignment } from '@/core/audio/guitarTuning';
 import { CONFIG } from '@/core/config';
 import type { Line, Vec2 } from '@/core/types';
 
@@ -7,6 +8,8 @@ import type { Line, Vec2 } from '@/core/types';
  * remain invariant across window and canvas resizes.
  */
 let fallbackLineCounter = 0;
+
+const MIN_VISIBLE_VIBRATION_PX = 0.05;
 
 function clampUnit(value: number): number {
   return Math.max(0, Math.min(1, value));
@@ -31,22 +34,29 @@ export function lineColorForHue(hueIndex: number): string {
   return palette[safeIdx] ?? palette[0];
 }
 
-/** Construct a newly committed normalized `Line` with full initial energy (`1`). */
+/** Construct a newly committed normalized `Line` with full initial energy (`1`) and a permanent guitar note. */
 export function createLine(
   a: Vec2,
   b: Vec2,
   hueIndex: number,
   nowMs: number,
   id = generateLineId(nowMs),
+  guitarNote?: GuitarNoteAssignment,
 ): Line {
+  const clampedA = clampPoint(a);
+  const clampedB = clampPoint(b);
   return {
     id,
-    a: clampPoint(a),
-    b: clampPoint(b),
+    a: clampedA,
+    b: clampedB,
     hueIndex,
     energy: 1,
     createdAt: nowMs,
     evictingAt: null,
+    guitarNote: guitarNote ?? assignGuitarNote([], clampedA, clampedB),
+    vibrationPeakAmpPx: 0,
+    vibrationPeakPos: 0.5,
+    vibrationElapsedSec: 0,
   };
 }
 
@@ -85,7 +95,7 @@ export function appendLineWithEviction(
 }
 
 /**
- * Advance line excitation energy decay and drop evicted lines whose fade completed.
+ * Advance line excitation energy decay, standing-wave vibration time, and evicted fade-outs.
  * Returns the original array reference when no line changed.
  */
 export function stepLines(lines: readonly Line[], dtSeconds: number, nowMs: number): Line[] {
@@ -101,10 +111,33 @@ export function stepLines(lines: readonly Line[], dtSeconds: number, nowMs: numb
       changed = true;
       continue;
     }
+
     const nextEnergy = decayStep > 0 ? Math.max(0, line.energy - decayStep) : line.energy;
-    if (nextEnergy !== line.energy) {
+    const peakAmp = line.vibrationPeakAmpPx ?? 0;
+    let nextPeakAmp = peakAmp;
+    let nextVibElapsed = line.vibrationElapsedSec ?? 0;
+
+    if (peakAmp > 0 && dtSeconds > 0) {
+      nextVibElapsed += dtSeconds;
+      const decayedAmp = peakAmp * Math.exp(-nextVibElapsed / CONFIG.vibration.decaySeconds);
+      if (decayedAmp < MIN_VISIBLE_VIBRATION_PX || nextEnergy <= CONFIG.math.epsilon) {
+        nextPeakAmp = 0;
+        nextVibElapsed = 0;
+      }
+    }
+
+    if (
+      nextEnergy !== line.energy ||
+      nextPeakAmp !== peakAmp ||
+      nextVibElapsed !== (line.vibrationElapsedSec ?? 0)
+    ) {
       changed = true;
-      next.push({ ...line, energy: nextEnergy });
+      next.push({
+        ...line,
+        energy: nextEnergy,
+        vibrationPeakAmpPx: nextPeakAmp,
+        vibrationElapsedSec: nextVibElapsed,
+      });
     } else {
       next.push(line);
     }
@@ -126,18 +159,27 @@ export function linesToDTO(lines: readonly Line[]): LineInput[] {
     }));
 }
 
-/** Hydrate normalized `Line` models from backend `LineRead` DTOs. */
+/** Hydrate normalized `Line` models from backend `LineRead` DTOs with permanent guitar assignments. */
 export function linesFromDTO(dtos: readonly LineRead[]): Line[] {
-  return dtos.map((dto) => {
+  const hydrated: Line[] = [];
+  for (const dto of dtos) {
     const parsedTime = Date.parse(dto.created_at);
-    return {
+    const a = { x: clampUnit(dto.ax), y: clampUnit(dto.ay) };
+    const b = { x: clampUnit(dto.bx), y: clampUnit(dto.by) };
+    const note = assignGuitarNote(hydrated, a, b);
+    hydrated.push({
       id: dto.id,
-      a: { x: clampUnit(dto.ax), y: clampUnit(dto.ay) },
-      b: { x: clampUnit(dto.bx), y: clampUnit(dto.by) },
+      a,
+      b,
       hueIndex: dto.hue_index,
       energy: 0,
       createdAt: Number.isFinite(parsedTime) ? parsedTime : 0,
       evictingAt: null,
-    };
-  });
+      guitarNote: note,
+      vibrationPeakAmpPx: 0,
+      vibrationPeakPos: 0.5,
+      vibrationElapsedSec: 0,
+    });
+  }
+  return hydrated;
 }

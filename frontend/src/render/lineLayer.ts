@@ -93,11 +93,14 @@ function drawCommittedRulerLine(
   const unitAxis = normalize(sub(pxB, pxA));
   const unitPerp = perp(unitAxis);
   const excitedAtMs = excitedAtByLineId.get(line.id) ?? line.createdAt;
-  const elapsedSec = Math.max(0, (nowMs - excitedAtMs) / CONFIG.smoothing.msPerSecond);
+  const elapsedSec =
+    line.vibrationElapsedSec ?? Math.max(0, (nowMs - excitedAtMs) / CONFIG.smoothing.msPerSecond);
+  const vibAmpPx = line.energy <= CONFIG.math.epsilon ? 0 : (line.vibrationPeakAmpPx ?? 0);
+  const vibPeakPos = line.vibrationPeakPos ?? HALF;
   const strokeColor = getBlendedLineRgba(line.hueIndex, line.energy, alpha);
 
-  // 1. Base ruler line (24-point standing wave when energized, straight segment at rest).
-  const wavePoints = buildVibratingStringPoints(pxA, pxB, line.energy, elapsedSec);
+  // 1. Base ruler line (32-point standing wave when plucked, straight segment at rest).
+  const wavePoints = buildVibratingStringPoints(pxA, pxB, vibAmpPx, elapsedSec, vibPeakPos);
   ctx.strokeStyle = strokeColor;
   ctx.lineWidth = CONFIG.lines.defaultThicknessPx;
   ctx.lineCap = 'round';

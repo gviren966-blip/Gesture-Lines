@@ -5,7 +5,16 @@ import { drawLinesLayer } from '@/render/lineLayer';
 import { ParticlePool } from '@/render/particles';
 import { drawSkeletonLayer } from '@/render/skeletonLayer';
 import type { LineIntersection } from '@/scene/intersections';
+import type { PluckEvent } from '@/scene/pluck';
 import type { CommittedLineEndpoints } from '@/vision/gestureMachine';
+
+/** Dev-only pluck and vibration telemetry rendered on canvas when toggled via `D`. */
+export interface DevPluckDebugHud {
+  readonly plucksPerSec: number;
+  readonly lastStrength: number | null;
+  readonly vibratingCount: number;
+  readonly vibratingSummary: string;
+}
 
 /** Frame snapshot passed into `StageRenderer.render`. */
 export interface StageRenderInput {
@@ -16,6 +25,8 @@ export interface StageRenderInput {
   readonly hands: readonly TrackedHand[];
   readonly showSkeleton?: boolean;
   readonly micLevel?: number;
+  readonly plucks?: readonly PluckEvent[];
+  readonly debugHud?: DevPluckDebugHud | null;
   readonly width: number;
   readonly height: number;
   readonly dtSeconds: number;
@@ -52,6 +63,8 @@ export class StageRenderer {
       hands,
       showSkeleton = true,
       micLevel = 0,
+      plucks = [],
+      debugHud = null,
       width,
       height,
       dtSeconds,
@@ -60,6 +73,14 @@ export class StageRenderer {
 
     this.syncLineExcitation(lines, width, height, nowMs);
     const liveEnergy = this.computeLiveEnergy(liveLine, dtSeconds);
+
+    for (const ev of plucks) {
+      this.particlePool.emitBurst(
+        { x: ev.point.x * width, y: ev.point.y * height },
+        Math.max(4, Math.round(6 * ev.strength)),
+        ev.strength,
+      );
+    }
 
     this.particlePool.emitFromEnergizedLines(lines, width, height, dtSeconds, micLevel);
     this.particlePool.emitFromIntersections(
@@ -87,6 +108,9 @@ export class StageRenderer {
     this.particlePool.draw(ctx);
     if (showSkeleton) {
       drawSkeletonLayer(ctx, hands, width, height, false);
+    }
+    if (debugHud) {
+      drawDevDebugHud(ctx, debugHud);
     }
 
     return performance.now() - startMs;
@@ -165,4 +189,24 @@ export class StageRenderer {
     const speedRatio = Math.min(1, speedNormPerSec / CONFIG.lines.liveSpeedScaleNormPerSec);
     return Math.min(1, CONFIG.lines.liveBaseEnergy + CONFIG.lines.liveSpeedBoost * speedRatio);
   }
+}
+
+function drawDevDebugHud(ctx: CanvasRenderingContext2D, hud: DevPluckDebugHud): void {
+  if (typeof ctx.fillRect !== 'function' || typeof ctx.fillText !== 'function') {
+    return;
+  }
+  const strengthText = hud.lastStrength !== null ? hud.lastStrength.toFixed(2) : '—';
+  const lines = [
+    `Plucks/s: ${String(hud.plucksPerSec)}  Last strength: ${strengthText}`,
+    `Vibrating (${String(hud.vibratingCount)}): ${hud.vibratingSummary || 'none'}`,
+  ];
+  ctx.save();
+  ctx.font = '12px ui-monospace, SFMono-Regular, Consolas, monospace';
+  ctx.fillStyle = 'rgba(10, 14, 22, 0.78)';
+  ctx.fillRect(12, 12, 340, 46);
+  ctx.fillStyle = '#a8ffe4';
+  ctx.fillText(lines[0] ?? '', 20, 30);
+  ctx.fillStyle = '#f2f5ff';
+  ctx.fillText(lines[1] ?? '', 20, 48);
+  ctx.restore();
 }

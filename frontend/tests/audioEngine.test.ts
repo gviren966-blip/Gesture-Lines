@@ -7,11 +7,12 @@ describe('AudioEngine', () => {
     vi.restoreAllMocks();
   });
 
-  it('stays uninitialized until resume() and tears down cleanly on dispose()', async () => {
+  it('builds body peaking filters + reverb + limiter on resume and disconnects on dispose()', async () => {
     const resumeMock = vi.fn().mockResolvedValue(undefined);
     const suspendMock = vi.fn().mockResolvedValue(undefined);
     const closeMock = vi.fn().mockResolvedValue(undefined);
     const disconnectMock = vi.fn();
+    const filterFreqs: number[] = [];
 
     const makeNode = () => ({
       gain: { value: 0, setTargetAtTime: vi.fn(), cancelScheduledValues: vi.fn() },
@@ -20,10 +21,15 @@ describe('AudioEngine', () => {
       ratio: { value: 0 },
       attack: { value: 0 },
       release: { value: 0 },
+      frequency: { value: 0 },
+      Q: { value: 0 },
+      type: 'lowpass',
       buffer: null,
       connect: vi.fn(),
       disconnect: disconnectMock,
     });
+
+    const filters: ReturnType<typeof makeNode>[] = [];
 
     class FakeAudioContext {
       state: AudioContextState = 'suspended';
@@ -33,6 +39,11 @@ describe('AudioEngine', () => {
       createGain = vi.fn(() => makeNode());
       createConvolver = vi.fn(() => makeNode());
       createDynamicsCompressor = vi.fn(() => makeNode());
+      createBiquadFilter = vi.fn(() => {
+        const node = makeNode();
+        filters.push(node);
+        return node;
+      });
       createBuffer = vi.fn((_c: number, len: number) => ({
         getChannelData: () => new Float32Array(len),
       }));
@@ -56,6 +67,10 @@ describe('AudioEngine', () => {
     await engine.resume();
     expect(engine.isReady()).toBe(true);
     expect(resumeMock).toHaveBeenCalledTimes(1);
+    for (const f of filters) {
+      filterFreqs.push(f.frequency.value);
+    }
+    expect(filterFreqs).toEqual([100, 200]);
 
     engine.setSfxMuted(true);
     engine.setSfxMuted(false);

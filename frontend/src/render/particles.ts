@@ -73,17 +73,30 @@ export class ParticlePool {
     const micBoost = 1 + Math.max(0, micLevel) * CONFIG.audio.micSparkBoost;
     const threshold = CONFIG.particles.energyThreshold;
     for (const line of lines) {
-      if (line.evictingAt !== null || line.energy <= threshold) {
+      if (line.evictingAt !== null) {
         continue;
       }
-      this.lineEmitCarry +=
-        CONFIG.particles.lineEmitRatePerSec * line.energy * micBoost * dtSeconds;
+      const peakAmp = line.vibrationPeakAmpPx ?? 0;
+      const vibElapsed = line.vibrationElapsedSec ?? 0;
+      const vibNorm =
+        peakAmp > 0
+          ? Math.min(
+              1,
+              (peakAmp / CONFIG.vibration.maxAmpPx) *
+                Math.exp(-vibElapsed / CONFIG.vibration.decaySeconds),
+            )
+          : 0;
+      const activity = Math.max(line.energy, vibNorm);
+      if (activity <= threshold) {
+        continue;
+      }
+      this.lineEmitCarry += CONFIG.particles.lineEmitRatePerSec * activity * micBoost * dtSeconds;
       while (this.lineEmitCarry >= 1) {
         this.lineEmitCarry -= 1;
         const t = Math.random();
         const x = (line.a.x + (line.b.x - line.a.x) * t) * width;
         const y = (line.a.y + (line.b.y - line.a.y) * t) * height;
-        this.spawnOne(x, y, line.energy);
+        this.spawnOne(x, y, activity);
       }
     }
   }

@@ -1,41 +1,30 @@
+import { GUITAR_DRONE_FREQS } from '@/core/audio/guitarTuning';
 import { CONFIG } from '@/core/config';
 
-const SEMITONES_PER_OCTAVE = 12;
 const GAIN_FLOOR = 0.0001;
-const VOICE_STEAL_FADE_S = 0.008;
-const PLUCK_FILTER_START_MULT = 8;
-const PLUCK_FILTER_END_MULT = 1.4;
-const COMMIT_START_HZ = 880;
-const COMMIT_END_HZ = 140;
-const SPARK_START_HZ = 260;
-const SPARK_END_HZ = 3400;
+const VOICE_STEAL_FADE_S = 0.006;
+const ATTACK_SECONDS = 0.002;
+const FILTER_Q = 0.8;
+const DECAY_EST_RATE = 1.3;
+const DRONE_FIFTH_GAIN = 0.55;
+const STRETCH_SINE_MIX = 0.72;
+const STRETCH_TRI_MIX = 0.28;
 
-/** Active synthesized voice handle supporting early voice stealing and immediate teardown. */
+/** Active Karplus-Strong voice handle supporting quietest-voice stealing and teardown. */
 export interface ActiveVoice {
   readonly stopAt: number;
+  readonly startTime: number;
+  readonly peakGain: number;
+  readonly estimatedGainAt: (time: number) => number;
   readonly steal: (atTime: number) => void;
-  readonly disposeNow?: () => void;
+  readonly disposeNow: () => void;
 }
 
-function clampUnit(value: number): number {
-  return Math.max(0, Math.min(1, value));
-}
-
-/** Map normalized line length `[0, 1]` to a pentatonic frequency (longer line = lower note). */
-export function quantizePentatonicHz(
-  lengthNorm: number,
-  rootHz: number = CONFIG.audio.rootNoteHz,
-  scale: readonly number[] = CONFIG.audio.pentatonicSemitones,
-): number {
-  const idx = Math.round((1 - clampUnit(lengthNorm)) * Math.max(0, scale.length - 1));
-  const semitones = scale[idx] ?? 0;
-  return rootHz * Math.pow(2, semitones / SEMITONES_PER_OCTAVE);
-}
-
-/** Map normalized line length `[0, 1]` continuously to stretch glide frequency (theremin-like). */
-export function lengthToStretchHz(lengthNorm: number): number {
-  const t = 1 - clampUnit(lengthNorm);
-  return CONFIG.audio.stretchMinHz + (CONFIG.audio.stretchMaxHz - CONFIG.audio.stretchMinHz) * t;
+/** Handle for continuous stretch or drone oscillator pairs with clean teardown. */
+export interface SustainedVoiceHandle {
+  readonly setTarget: (now: number, freqHz: number, gain: number, tau: number) => void;
+  readonly setGain: (now: number, gain: number, tau: number) => void;
+  readonly dispose: () => void;
 }
 
 /** Convert normalized screen X `[0, 1]` to stereo pan `[-1, 1]`. */
@@ -43,146 +32,172 @@ export function xToStereoPan(xNorm: number): number {
   return Math.max(-1, Math.min(1, xNorm * 2 - 1));
 }
 
-/** Play a ~20 ms filtered noise burst when pinching down. */
-export function triggerPinchClick(ctx: AudioContext, bus: AudioNode, noise: AudioBuffer): void {
-  const now = ctx.currentTime;
-  const dur = CONFIG.audio.pinchClickSeconds;
-  const src = ctx.createBufferSource();
-  src.buffer = noise;
-
-  const filter = ctx.createBiquadFilter();
-  filter.type = 'bandpass';
-  filter.frequency.setValueAtTime(CONFIG.audio.pinchClickHz, now);
-  filter.Q.value = 3;
-
-  const gain = ctx.createGain();
-  gain.gain.setValueAtTime(CONFIG.audio.pinchClickGain, now);
-  gain.gain.exponentialRampToValueAtTime(GAIN_FLOOR, now + dur);
-
-  src.connect(filter);
-  filter.connect(gain);
-  gain.connect(bus);
-  src.start(now);
-  src.stop(now + dur);
+function stopAndDisconnectOsc(osc: OscillatorNode): void {
+  try {
+    osc.stop();
+  } catch {
+    // Ignore stopped or unstarted oscillators.
+  }
+  (osc as unknown as { disconnect?: () => void }).disconnect?.();
 }
 
-/** Play a ~250 ms downward pitch sweep + noise tail on line commit. */
-export function triggerCommitZap(ctx: AudioContext, bus: AudioNode, noise: AudioBuffer): void {
-  const now = ctx.currentTime;
-  const dur = CONFIG.audio.commitZapSeconds;
-
-  const osc = ctx.createOscillator();
-  osc.type = 'sawtooth';
-  osc.frequency.setValueAtTime(COMMIT_START_HZ, now);
-  osc.frequency.exponentialRampToValueAtTime(COMMIT_END_HZ, now + dur);
-
-  const oscGain = ctx.createGain();
-  oscGain.gain.setValueAtTime(CONFIG.audio.commitZapGain, now);
-  oscGain.gain.exponentialRampToValueAtTime(GAIN_FLOOR, now + dur);
-  osc.connect(oscGain);
-  oscGain.connect(bus);
-  osc.start(now);
-  osc.stop(now + dur);
-
-  const src = ctx.createBufferSource();
-  src.buffer = noise;
-  const bp = ctx.createBiquadFilter();
-  bp.type = 'bandpass';
-  bp.frequency.setValueAtTime(COMMIT_START_HZ * 2, now);
-  bp.frequency.exponentialRampToValueAtTime(COMMIT_END_HZ * 2, now + dur);
-
-  const nGain = ctx.createGain();
-  nGain.gain.setValueAtTime(CONFIG.audio.commitZapGain * 0.45, now);
-  nGain.gain.exponentialRampToValueAtTime(GAIN_FLOOR, now + dur);
-  src.connect(bp);
-  bp.connect(nGain);
-  nGain.connect(bus);
-  src.start(now);
-  src.stop(now + dur);
-}
-
-/** Play a ~1 s rising filtered-noise sweep on large crossing spark bursts. */
-export function triggerSparkSweep(ctx: AudioContext, bus: AudioNode, noise: AudioBuffer): void {
-  const now = ctx.currentTime;
-  const dur = CONFIG.audio.sparkSweepSeconds;
-  const src = ctx.createBufferSource();
-  src.buffer = noise;
-
-  const bp = ctx.createBiquadFilter();
-  bp.type = 'bandpass';
-  bp.Q.value = 2.5;
-  bp.frequency.setValueAtTime(SPARK_START_HZ, now);
-  bp.frequency.exponentialRampToValueAtTime(SPARK_END_HZ, now + dur);
-
-  const gain = ctx.createGain();
-  gain.gain.setValueAtTime(GAIN_FLOOR, now);
-  gain.gain.linearRampToValueAtTime(CONFIG.audio.sparkSweepGain, now + dur * 0.7);
-  gain.gain.exponentialRampToValueAtTime(GAIN_FLOOR, now + dur);
-
-  src.connect(bp);
-  bp.connect(gain);
-  gain.connect(bus);
-  src.start(now);
-  src.stop(now + dur);
-}
-
-/** Spawn a harmonic plucked-string voice with decaying lowpass and stereo panning. */
-export function triggerPluckVoice(
+/** Play a cached Karplus-Strong guitar buffer with velocity/position lowpass brightness and pan. */
+export function triggerGuitarPluckVoice(
   ctx: AudioContext,
   bus: AudioNode,
+  buffer: AudioBuffer,
   startTime: number,
-  lengthNorm: number,
+  strength: number,
+  positionAlongLine: number,
   pan: number,
-  speed: number,
+  decaySeconds: number,
 ): ActiveVoice {
-  const freq = quantizePentatonicHz(lengthNorm);
-  const dur = CONFIG.audio.pluckDecaySeconds;
-  const stopAt = startTime + dur;
-  const peakGain = CONFIG.audio.pluckGain * (0.4 + 0.6 * clampUnit(speed));
+  const safeStrength = Math.max(0.1, Math.min(1, strength));
+  const pos = Math.max(0, Math.min(1, positionAlongLine));
+  const edgeCloseness = 1 - Math.min(0.5, Math.min(pos, 1 - pos)) * 2;
+  const brightness = Math.max(0, Math.min(1, 0.55 * safeStrength + 0.45 * edgeCloseness));
+  const cutoffHz =
+    CONFIG.audio.pluckCutoffMinHz +
+    (CONFIG.audio.pluckCutoffMaxHz - CONFIG.audio.pluckCutoffMinHz) * brightness;
+  const peakGain = CONFIG.audio.pluckGain * safeStrength;
+  const stopAt = startTime + decaySeconds;
 
-  const osc = ctx.createOscillator();
-  osc.type = 'sawtooth';
-  osc.frequency.setValueAtTime(freq, startTime);
+  const src = ctx.createBufferSource();
+  src.buffer = buffer;
 
   const filter = ctx.createBiquadFilter();
   filter.type = 'lowpass';
-  filter.Q.value = 2.2;
-  filter.frequency.setValueAtTime(freq * PLUCK_FILTER_START_MULT, startTime);
-  filter.frequency.exponentialRampToValueAtTime(freq * PLUCK_FILTER_END_MULT, stopAt);
+  filter.Q.value = FILTER_Q;
+  filter.frequency.setValueAtTime(cutoffHz, startTime);
 
   const env = ctx.createGain();
   env.gain.setValueAtTime(GAIN_FLOOR, startTime);
-  env.gain.linearRampToValueAtTime(peakGain, startTime + 0.005);
-  env.gain.exponentialRampToValueAtTime(GAIN_FLOOR, stopAt);
+  env.gain.linearRampToValueAtTime(peakGain, startTime + ATTACK_SECONDS);
 
   const panner = ctx.createStereoPanner();
   panner.pan.setValueAtTime(Math.max(-1, Math.min(1, pan)), startTime);
 
-  osc.connect(filter);
+  src.connect(filter);
   filter.connect(env);
   env.connect(panner);
   panner.connect(bus);
-  osc.start(startTime);
-  osc.stop(stopAt);
+  src.start(startTime);
+  src.stop(stopAt);
 
   return {
     stopAt,
+    startTime,
+    peakGain,
+    estimatedGainAt: (time: number) =>
+      time < startTime ? peakGain : peakGain * Math.exp(-(time - startTime) * DECAY_EST_RATE),
     steal: (atTime: number) => {
-      const stopTime = Math.max(startTime, atTime) + VOICE_STEAL_FADE_S * 3;
+      const fadeStop = Math.max(startTime, atTime) + VOICE_STEAL_FADE_S * 3;
       env.gain.cancelScheduledValues(atTime);
       env.gain.setTargetAtTime(GAIN_FLOOR, atTime, VOICE_STEAL_FADE_S);
-      osc.stop(stopTime);
+      src.stop(fadeStop);
     },
     disposeNow: () => {
       try {
-        osc.stop();
+        src.stop();
       } catch {
-        // Ignore oscillators already stopped or not yet started.
+        // Ignore stopped or unstarted buffer sources.
       }
-      (osc as unknown as { disconnect?: () => void }).disconnect?.();
+      (src as unknown as { disconnect?: () => void }).disconnect?.();
       (filter as unknown as { disconnect?: () => void }).disconnect?.();
       (env as unknown as { disconnect?: () => void }).disconnect?.();
       (panner as unknown as { disconnect?: () => void }).disconnect?.();
+    },
+  };
+}
+
+/** Create the soft sine+triangle quantized stretch voice pair. */
+export function createStretchVoice(
+  ctx: AudioContext,
+  bus: AudioNode,
+  initialHz: number,
+): SustainedVoiceHandle {
+  const now = ctx.currentTime;
+  const sine = ctx.createOscillator();
+  sine.type = 'sine';
+  sine.frequency.setValueAtTime(initialHz, now);
+
+  const tri = ctx.createOscillator();
+  tri.type = 'triangle';
+  tri.frequency.setValueAtTime(initialHz, now);
+
+  const sineMix = ctx.createGain();
+  sineMix.gain.value = STRETCH_SINE_MIX;
+  const triMix = ctx.createGain();
+  triMix.gain.value = STRETCH_TRI_MIX;
+
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0, now);
+
+  sine.connect(sineMix);
+  tri.connect(triMix);
+  sineMix.connect(gain);
+  triMix.connect(gain);
+  gain.connect(bus);
+
+  sine.start(now);
+  tri.start(now);
+
+  return {
+    setTarget: (time, freqHz, targetGain, tau) => {
+      sine.frequency.setTargetAtTime(freqHz, time, tau);
+      tri.frequency.setTargetAtTime(freqHz, time, tau);
+      gain.gain.setTargetAtTime(targetGain, time, tau);
+    },
+    setGain: (time, targetGain, tau) => {
+      gain.gain.setTargetAtTime(targetGain, time, tau);
+    },
+    dispose: () => {
+      stopAndDisconnectOsc(sine);
+      stopAndDisconnectOsc(tri);
+      (sineMix as unknown as { disconnect?: () => void }).disconnect?.();
+      (triMix as unknown as { disconnect?: () => void }).disconnect?.();
+      (gain as unknown as { disconnect?: () => void }).disconnect?.();
+    },
+  };
+}
+
+/** Create the pure E2 + B2 sine drone pair. */
+export function createDroneVoice(ctx: AudioContext, bus: AudioNode): SustainedVoiceHandle {
+  const now = ctx.currentTime;
+  const root = ctx.createOscillator();
+  root.type = 'sine';
+  root.frequency.setValueAtTime(GUITAR_DRONE_FREQS.rootHz, now);
+
+  const fifth = ctx.createOscillator();
+  fifth.type = 'sine';
+  fifth.frequency.setValueAtTime(GUITAR_DRONE_FREQS.fifthHz, now);
+
+  const fifthMix = ctx.createGain();
+  fifthMix.gain.value = DRONE_FIFTH_GAIN;
+
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0, now);
+
+  root.connect(gain);
+  fifth.connect(fifthMix);
+  fifthMix.connect(gain);
+  gain.connect(bus);
+
+  root.start(now);
+  fifth.start(now);
+
+  return {
+    setTarget: (time, _freqHz, targetGain, tau) => {
+      gain.gain.setTargetAtTime(targetGain, time, tau);
+    },
+    setGain: (time, targetGain, tau) => {
+      gain.gain.setTargetAtTime(targetGain, time, tau);
+    },
+    dispose: () => {
+      stopAndDisconnectOsc(root);
+      stopAndDisconnectOsc(fifth);
+      (fifthMix as unknown as { disconnect?: () => void }).disconnect?.();
+      (gain as unknown as { disconnect?: () => void }).disconnect?.();
     },
   };
 }

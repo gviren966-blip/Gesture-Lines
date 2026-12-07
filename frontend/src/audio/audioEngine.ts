@@ -5,6 +5,9 @@ const COMPRESSOR_ATTACK_S = 0.003;
 const COMPRESSOR_RELEASE_S = 0.15;
 const REVERB_CHANNELS = 2;
 const REVERB_DECAY_POWER = 2.4;
+const BODY_LOW_HZ = 100;
+const BODY_HIGH_HZ = 200;
+const BODY_FILTER_Q = 2;
 
 function buildImpulseResponse(ctx: AudioContext, seconds: number): AudioBuffer {
   const length = Math.max(1, Math.floor(ctx.sampleRate * seconds));
@@ -20,8 +23,9 @@ function buildImpulseResponse(ctx: AudioContext, seconds: number): AudioBuffer {
 }
 
 /**
- * Single shared Web Audio engine managing the `AudioContext`, master gain,
- * limiter/compressor, procedural reverb send, autoplay `resume()`, and cleanup.
+ * Single shared Web Audio engine managing the `AudioContext`, acoustic-body peaking filters
+ * (~100 Hz & ~200 Hz, +3 dB, Q 2) before reverb, procedural reverb send, compressor/limiter,
+ * master gain, post-reverb/post-limiter recording tap, and clean teardown.
  */
 export class AudioEngine {
   private ctx: AudioContext | null = null;
@@ -29,6 +33,8 @@ export class AudioEngine {
   private dryBus: GainNode | null = null;
   private wetGain: GainNode | null = null;
   private sfxBus: GainNode | null = null;
+  private bodyLow: BiquadFilterNode | null = null;
+  private bodyHigh: BiquadFilterNode | null = null;
   private compressor: DynamicsCompressorNode | null = null;
   private convolver: ConvolverNode | null = null;
   private recordDest: MediaStreamAudioDestinationNode | null = null;
@@ -48,20 +54,17 @@ export class AudioEngine {
     return this.ctx;
   }
 
-  /** Return the dry synth bus node (or null if audio has not been started yet). */
+  /** Return the synth bus node feeding acoustic-body EQ, reverb, and limiter. */
   getOutputBus(): AudioNode | null {
     return this.dryBus;
   }
 
-  /** Return the master `AudioNode` for connecting direct dry sources such as media elements. */
+  /** Return the compressor node for connecting direct dry sources such as media elements. */
   getMasterInput(): AudioNode | null {
     return this.compressor;
   }
 
-  /**
-   * Lazily create (on first user gesture) and resume the shared `AudioContext`.
-   * Safe to call repeatedly across user clicks.
-   */
+  /** Lazily create (on first user gesture) and resume the shared `AudioContext`. */
   async resume(): Promise<AudioContext | null> {
     if (typeof window === 'undefined') {
       return null;
@@ -81,7 +84,7 @@ export class AudioEngine {
     return this.ctx;
   }
 
-  /** Mute or unmute dry+wet SFX buses immediately (also stops ringing reverb tails). */
+  /** Mute or unmute dry+wet SFX buses immediately (also silences active reverb tails). */
   setSfxMuted(muted: boolean): void {
     this.sfxMuted = muted;
     if (this.ctx && this.sfxBus) {
@@ -176,6 +179,8 @@ export class AudioEngine {
     this.releaseRecordingMicSource();
     this.recordDest?.disconnect();
     this.dryBus?.disconnect();
+    this.bodyLow?.disconnect();
+    this.bodyHigh?.disconnect();
     this.wetGain?.disconnect();
     this.convolver?.disconnect();
     this.sfxBus?.disconnect();
@@ -186,6 +191,8 @@ export class AudioEngine {
     this.ctx = null;
     this.masterGain = null;
     this.dryBus = null;
+    this.bodyLow = null;
+    this.bodyHigh = null;
     this.wetGain = null;
     this.sfxBus = null;
     this.compressor = null;
@@ -211,11 +218,32 @@ export class AudioEngine {
     compressor.ratio.value = CONFIG.audio.compressorRatio;
     compressor.attack.value = COMPRESSOR_ATTACK_S;
     compressor.release.value = COMPRESSOR_RELEASE_S;
-
     masterGain.gain.value = this.volume;
 
-    dryBus.connect(sfxBus);
-    dryBus.connect(convolver);
+    // Warm acoustic guitar body resonance (~100 Hz and ~200 Hz, +3 dB, Q 2) before reverb split.
+    let preReverbOut: AudioNode = dryBus;
+    if (typeof ctx.createBiquadFilter === 'function') {
+      const low = ctx.createBiquadFilter();
+      low.type = 'peaking';
+      low.frequency.value = BODY_LOW_HZ;
+      low.Q.value = BODY_FILTER_Q;
+      low.gain.value = CONFIG.audio.bodyGainDb;
+
+      const high = ctx.createBiquadFilter();
+      high.type = 'peaking';
+      high.frequency.value = BODY_HIGH_HZ;
+      high.Q.value = BODY_FILTER_Q;
+      high.gain.value = CONFIG.audio.bodyGainDb;
+
+      dryBus.connect(low);
+      low.connect(high);
+      preReverbOut = high;
+      this.bodyLow = low;
+      this.bodyHigh = high;
+    }
+
+    preReverbOut.connect(sfxBus);
+    preReverbOut.connect(convolver);
     convolver.connect(wetGain);
     wetGain.connect(sfxBus);
     sfxBus.connect(compressor);

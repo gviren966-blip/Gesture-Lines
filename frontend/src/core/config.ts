@@ -95,24 +95,32 @@ export const CONFIG = {
     liveSpeedScaleNormPerSec: 1.5,
   },
   pluck: {
-    /** boolean flag (OPTIONAL): enable fingertip line plucking */
+    /** boolean flag: enable fingertip line plucking */
     pluckEnabled: true,
-    /** landmark indices: MediaPipe thumb, index, middle, ring, pinky tips */
-    fingertips: [4, 8, 12, 16, 20] as readonly number[],
-    /** normalized [0, 1]: maximum fingertip-to-line distance to trigger a pluck */
-    hitThresholdNorm: 0.025,
-    /** normalized units / second: minimum fingertip speed required to pluck */
-    minSpeedNormPerSec: 0.35,
-    /** normalized units / second: reference fingertip speed mapping to normalized speed 1.0 */
-    maxSpeedNormPerSec: 3.0,
-    /** milliseconds: minimum debounce interval between consecutive plucks on the same line */
-    debounceMs: 250,
+    /** landmark indices: MediaPipe index, middle, ring, pinky tips (thumb 4 excluded) */
+    fingertips: [8, 12, 16, 20] as readonly number[],
+    /** pixels: touch proximity radius in mirrored display space for slow touches */
+    touchRadiusPx: 20,
+    /** milliseconds: debounce interval per (line, finger) enabling smooth strumming */
+    debounceMs: 120,
+    /** pixels / second: swipe speed mapping to normalized pluck strength 1.0 */
+    maxSpeedPxPerSec: 1800,
+    /** normalized [0, 1]: minimum strength floor so slow touches still vibrate and sound */
+    minStrength: 0.25,
+  },
+  vibration: {
+    /** pixels: peak standing-wave displacement amplitude at pluck strength 1.0 */
+    maxAmpPx: 14,
+    /** seconds: exponential decay constant for string vibration after a pluck */
+    decaySeconds: 1.6,
+    /** Hz: standing-wave oscillation frequency for plucked strings */
+    freqHz: 9,
+    /** count: sample points in the vibrating polyline including endpoints */
+    wavePoints: 32,
   },
   energy: {
-    /** seconds: excitation decay duration back to rest */
-    decaySeconds: 2.5,
-    /** count: legacy polyline segment count */
-    arcSegments: 14,
+    /** seconds: excitation glow decay duration back to rest */
+    decaySeconds: 2.0,
     /** count: midpoint displacement iterations for jagged lightning arcs */
     arcIterations: 4,
     /** pixels: peak perpendicular arc displacement at full energy */
@@ -133,14 +141,6 @@ export const CONFIG = {
     arcBranchProbability: 0.3,
     /** ratio [0, 1]: secondary branch length as fraction of parent segment */
     arcBranchLengthRatio: 0.18,
-    /** count: sample points in the vibrating standing-wave string polyline */
-    stringWavePoints: 24,
-    /** pixels: peak perpendicular standing-wave amplitude at full energy */
-    stringWaveAmpPx: 8,
-    /** radians / second: standing-wave oscillation angular frequency */
-    stringWaveFreqRadPerSec: 42,
-    /** 1 / second: standing-wave exponential damping rate */
-    stringWaveDecayPerSec: 1.6,
   },
   particles: {
     /** count: maximum simultaneous spark particles in the pool */
@@ -181,62 +181,54 @@ export const CONFIG = {
     pinchRingWidthPx: 2.5,
   },
   audio: {
-    /** linear gain [0, 1]: low default Web Audio master output level (feedback guard) */
-    masterGain: 0.35,
-    /** boolean flag: enable synthesized sound effects */
+    /** linear gain [0, 1]: default Web Audio master output level before limiter */
+    masterGain: 0.6,
+    /** boolean flag: enable synthesized guitar/sound effects */
     enableSfx: true,
     /** boolean flag (OPTIONAL): enable mic/file audio reactive visuals (default off) */
     enableMicReactive: false,
     /** boolean flag (OPTIONAL): enable voice commands (default off) */
     enableVoiceCommands: false,
-    /** Hz: root frequency for the continuous low drone and pentatonic scale (~135 Hz) */
-    rootNoteHz: 135,
-    /** semitones: major pentatonic intervals cycled across two octaves */
-    pentatonicSemitones: [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24] as readonly number[],
+    /** Hz: standard guitar tuning open string frequencies E2, A2, D3, G3, B3, E4 */
+    strings: [82.41, 110.0, 146.83, 196.0, 246.94, 329.63] as readonly number[],
+    /** assignment strategy: "creation" (1..6 open E..E, 7+ higher frets) | "length" */
+    stringAssignment: 'creation' as 'creation' | 'length',
+    /** dB: acoustic-body warmth peaking boost (~100 Hz and ~200 Hz, Q=2) before reverb */
+    bodyGainDb: 3.0,
     /** linear ratio [0, 1]: wet convolution reverb send mix */
-    reverbMix: 0.22,
+    reverbMix: 0.25,
     /** seconds: procedural reverb impulse tail length */
-    reverbSeconds: 1.4,
-    /** milliseconds: stagger delay between notes when multiple lines pluck in one sweep */
-    strumStaggerMs: 28,
-    /** linear gain [0, 1]: peak continuous low drone gain at full scene energy */
-    droneGain: 0.14,
-    /** linear gain [0, 1]: near-silent resting drone floor when no lines are energized */
-    droneIdleGain: 0.004,
-    /** linear gain [0, 1]: maximum plucked-string voice gain */
-    pluckGain: 0.24,
-    /** seconds: plucked-string amplitude and lowpass decay duration */
-    pluckDecaySeconds: 0.85,
-    /** count: maximum simultaneous synth pluck voices before stealing oldest */
+    reverbSeconds: 2.0,
+    /** milliseconds: stagger delay between notes when multiple lines strum in one frame */
+    strumStaggerMs: 20,
+    /** linear gain [0, 1]: peak continuous E2+B2 sine drone gain at full scene energy */
+    droneGain: 0.03,
+    /** linear gain [0, 1]: near-silent resting drone floor when scene is calm */
+    droneIdleGain: 0.002,
+    /** linear gain [0, 1]: soft sine+triangle stretch tone gain while pulling a line */
+    stretchToneGain: 0.05,
+    /** seconds: portamento/smoothing time constant (`setTargetAtTime`) for stretch pitch & clicks */
+    stretchSmoothSeconds: 0.06,
+    /** linear gain [0, 1]: maximum Karplus-Strong plucked string voice gain */
+    pluckGain: 0.42,
+    /** linear gain [0, 1]: soft commit pluck gain for a newly placed line */
+    commitPluckStrength: 0.45,
+    /** seconds: Karplus-Strong buffer decay for low E string (~82.41 Hz) */
+    pluckLowEDecaySeconds: 3.5,
+    /** seconds: Karplus-Strong buffer decay for high E string (~329.63 Hz) */
+    pluckHighEDecaySeconds: 2.0,
+    /** dimensionless [0, 1]: Karplus-Strong two-point average loop filter damping factor */
+    ksDamping: 0.996,
+    /** dimensionless [0, 1]: base pick position used when pre-rendering cached KS string buffers */
+    ksPickPosition: 0.16,
+    /** Hz: minimum lowpass cutoff for a gentle bridge/neck touch */
+    pluckCutoffMinHz: 1100,
+    /** Hz: maximum lowpass cutoff for a bright strong bridge pluck */
+    pluckCutoffMaxHz: 7200,
+    /** count: maximum simultaneous synth voices before stealing the quietest voice */
     maxPolyphony: 8,
-    /** seconds: filtered noise click duration on pinch down */
-    pinchClickSeconds: 0.02,
-    /** linear gain [0, 1]: pinch click amplitude */
-    pinchClickGain: 0.12,
-    /** Hz: bandpass center frequency for pinch click */
-    pinchClickHz: 2200,
-    /** seconds: theremin-like stretch tone smoothing time constant (`setTargetAtTime`) */
-    stretchSmoothSeconds: 0.035,
-    /** linear gain [0, 1]: sustained stretch tone gain */
-    stretchGain: 0.09,
-    /** Hz: lowest stretch tone frequency (at longest line) */
-    stretchMinHz: 180,
-    /** Hz: highest stretch tone frequency (at shortest line) */
-    stretchMaxHz: 660,
-    /** seconds: commit zap downward sweep duration */
-    commitZapSeconds: 0.25,
-    /** linear gain [0, 1]: commit zap peak gain */
-    commitZapGain: 0.2,
-    /** seconds: rising filtered-noise sweep duration on large spark burst */
-    sparkSweepSeconds: 1.0,
-    /** linear gain [0, 1]: peak spark burst sweep gain */
-    sparkSweepGain: 0.16,
-    /** count: energized line intersections required simultaneously to trigger spark sweep */
-    sparkSweepMinCrossings: 3,
-    /** milliseconds: cooldown between consecutive spark burst sweeps */
-    sparkSweepCooldownMs: 1200,
-    /** seconds: smoothing time constant for drone level and gain updates */
-    droneSmoothSeconds: 0.18,
+    /** seconds: smoothing time constant for drone level updates */
+    droneSmoothSeconds: 0.2,
     /** count: FFT window size for micAnalyser (`AnalyserNode.fftSize`) */
     analyserFftSize: 1024,
     /** coefficient [0, 1]: fast attack smoothing weight for RMS mic meter */
@@ -314,6 +306,8 @@ export const CONFIG = {
     clear: 'c',
     /** key: cancel active stretched line */
     cancel: 'Escape',
+    /** key: toggle dev-only pluck & vibration debug HUD */
+    debugOverlay: 'd',
   },
   math: {
     /** dimensionless: floating-point tolerance for collinearity and zero-length guards */

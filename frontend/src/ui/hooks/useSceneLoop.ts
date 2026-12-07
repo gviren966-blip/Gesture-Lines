@@ -1,6 +1,6 @@
-import { useEffect, type RefObject } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 import { CONFIG } from '@/core/config';
-import { StageRenderer } from '@/render/renderer';
+import { StageRenderer, type DevPluckDebugHud } from '@/render/renderer';
 import type { CanvasSize } from '@/render/skeletonLayer';
 import { useSceneStore } from '@/scene/sceneStore';
 import type { AudioController } from '@/ui/hooks/useAudioController';
@@ -24,6 +24,8 @@ export function useSceneLoop(
   canvasSizeRef: RefObject<CanvasSize>,
   audioController: AudioController,
 ): void {
+  const debugOverlayOpenRef = useRef(false);
+
   useEffect(() => {
     const renderer = new StageRenderer();
     let rafId = 0;
@@ -31,6 +33,8 @@ export function useSceneLoop(
     let sampleWindowStartMs = lastTickMs;
     let renderAccumMs = 0;
     let renderFrames = 0;
+    const recentPluckTimes: number[] = [];
+    let lastStrength: number | null = null;
 
     const frame = (nowMs: number): void => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
@@ -41,6 +45,19 @@ export function useSceneLoop(
       lastTickMs = nowMs;
 
       useSceneStore.getState().tick(dtSeconds, nowMs);
+      const { plucks, commits } = useSceneStore.getState().consumePendingAudioEvents();
+
+      if (import.meta.env.DEV) {
+        const wallNow = performance.now();
+        for (const ev of plucks) {
+          recentPluckTimes.push(wallNow);
+          lastStrength = ev.strength;
+        }
+        const cutoff = wallNow - CONFIG.smoothing.msPerSecond;
+        while (recentPluckTimes.length > 0 && (recentPluckTimes[0] ?? 0) < cutoff) {
+          recentPluckTimes.shift();
+        }
+      }
 
       const canvas = canvasRef.current;
       const ctx = canvas?.getContext('2d');
@@ -49,20 +66,37 @@ export function useSceneLoop(
         const { lines, liveLine, nextHueIndex, intersections } = useSceneStore.getState();
         const { hands } = useTrackingStore.getState();
         const micLevel = audioController.stepAudioFrame(
-          hands,
           lines,
           liveLine,
-          intersections,
+          plucks,
+          commits,
+          dtSeconds,
           nowMs,
         );
+
+        let debugHud: DevPluckDebugHud | null = null;
+        if (import.meta.env.DEV && debugOverlayOpenRef.current) {
+          const vibratingIds = lines
+            .filter((line) => (line.vibrationPeakAmpPx ?? 0) > 0 && line.energy > 0)
+            .map((line) => line.id.slice(0, 6));
+          debugHud = {
+            plucksPerSec: recentPluckTimes.length,
+            lastStrength,
+            vibratingCount: vibratingIds.length,
+            vibratingSummary: vibratingIds.join(', '),
+          };
+        }
+
         const elapsedRenderMs = renderer.render(ctx, {
           lines,
           liveLine,
           liveHueIndex: nextHueIndex,
           intersections,
           hands,
+          plucks,
           showSkeleton: useSettingsStore.getState().showSkeleton,
           micLevel,
+          debugHud,
           width: size.width,
           height: size.height,
           dtSeconds,
@@ -124,6 +158,8 @@ export function useSceneLoop(
         useSceneStore.getState().clear();
       } else if (key === CONFIG.shortcuts.cancel) {
         useSceneStore.getState().cancelLiveLine();
+      } else if (import.meta.env.DEV && lower === CONFIG.shortcuts.debugOverlay) {
+        debugOverlayOpenRef.current = !debugOverlayOpenRef.current;
       }
     };
 

@@ -1,3 +1,5 @@
+import type { GuitarNoteAssignment } from '@/core/audio/guitarTuning';
+
 /**
  * 2D Cartesian point or vector in pixel or normalized coordinates.
  */
@@ -58,6 +60,10 @@ export interface Line {
   readonly energy: number;
   readonly createdAt: number;
   readonly evictingAt: number | null;
+  readonly guitarNote?: GuitarNoteAssignment;
+  readonly vibrationPeakAmpPx?: number;
+  readonly vibrationPeakPos?: number;
+  readonly vibrationElapsedSec?: number;
 }
 
 /**
