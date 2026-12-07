@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { TrackedHand } from '@/core/types';
 
 /** High-level tracking lifecycle status displayed in the UI status chip. */
 export type TrackingStatus = 'idle' | 'loading' | 'tracking' | 'no_hand' | 'error';
@@ -6,30 +7,30 @@ export type TrackingStatus = 'idle' | 'loading' | 'tracking' | 'no_hand' | 'erro
 /** Active video source mode. */
 export type ActiveInputKind = 'camera' | 'file' | null;
 
-/** Zustand store state for Stage 3 input and tracking controls. */
+/** Zustand store state for Stage 3/4 input and tracking controls. */
 export interface TrackingStoreState {
   readonly inputKind: ActiveInputKind;
   readonly trackingStatus: TrackingStatus;
   readonly cameraOn: boolean;
   readonly micOn: boolean;
   readonly fps: number;
-  readonly handCount: number;
+  readonly hands: readonly TrackedHand[];
   readonly errorMessage: string | null;
   setLoading: (kind: Exclude<ActiveInputKind, null>, cameraOn: boolean, micOn: boolean) => void;
-  setFrameMetrics: (handCount: number, fps: number) => void;
+  setFrame: (hands: readonly TrackedHand[], fps: number) => void;
   setStopped: () => void;
   setError: (message: string) => void;
   clearError: () => void;
 }
 
-/** Shared Zustand store for input source state, privacy indicators, and tracking status. */
+/** Shared Zustand store for input source state, tracked hands, privacy flags, and status. */
 export const useTrackingStore = create<TrackingStoreState>((set) => ({
   inputKind: null,
   trackingStatus: 'idle',
   cameraOn: false,
   micOn: false,
   fps: 0,
-  handCount: 0,
+  hands: [],
   errorMessage: null,
   setLoading: (kind, cameraOn, micOn) => {
     set({
@@ -38,14 +39,14 @@ export const useTrackingStore = create<TrackingStoreState>((set) => ({
       cameraOn,
       micOn,
       fps: 0,
-      handCount: 0,
+      hands: [],
       errorMessage: null,
     });
   },
-  setFrameMetrics: (handCount, fps) => {
+  setFrame: (hands, fps) => {
     set({
-      trackingStatus: handCount > 0 ? 'tracking' : 'no_hand',
-      handCount,
+      trackingStatus: hands.length > 0 ? 'tracking' : 'no_hand',
+      hands,
       fps,
     });
   },
@@ -56,7 +57,7 @@ export const useTrackingStore = create<TrackingStoreState>((set) => ({
       cameraOn: false,
       micOn: false,
       fps: 0,
-      handCount: 0,
+      hands: [],
     });
   },
   setError: (message) => {
@@ -65,7 +66,7 @@ export const useTrackingStore = create<TrackingStoreState>((set) => ({
       cameraOn: false,
       micOn: false,
       fps: 0,
-      handCount: 0,
+      hands: [],
       errorMessage: message,
     });
   },

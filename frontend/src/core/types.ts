@@ -47,16 +47,17 @@ export interface LineStyle {
 }
 
 /**
- * Glowing ruler-like line stretched between two endpoints.
+ * Resolution-independent line stretched between two normalized [0, 1] endpoints
+ * in mirrored display space.
  */
 export interface Line {
   readonly id: string;
   readonly a: Vec2;
   readonly b: Vec2;
-  readonly style: LineStyle;
+  readonly hueIndex: number;
   readonly energy: number;
-  readonly createdAtMs: number;
-  readonly lastExcitedAtMs: number;
+  readonly createdAt: number;
+  readonly evictingAt: number | null;
 }
 
 /**
@@ -72,9 +73,9 @@ export interface Particle {
 }
 
 /**
- * High-level phase of the two-hand pinch-to-stretch gesture state machine.
+ * States of the two-hand pinch-to-stretch gesture state machine.
  */
-export type GesturePhase = 'idle' | 'armed' | 'stretching';
+export type GesturePhase = 'IDLE' | 'ARMED_ONE' | 'STRETCHING' | 'COMMIT';
 
 /**
  * Persisted line payload exchanged with the backend API.

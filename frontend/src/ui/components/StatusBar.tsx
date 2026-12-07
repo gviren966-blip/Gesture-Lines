@@ -1,7 +1,7 @@
 import { useRef, type ChangeEvent, type ReactElement } from 'react';
 import { useTrackingStore, type TrackingStatus } from '@/ui/hooks/useTrackingStore';
 
-/** Props for the Stage 3 top control and status bar. */
+/** Props for the Stage 3/4 top control and status bar. */
 export interface StatusBarProps {
   readonly onStartCamera: () => void;
   readonly onSelectFile: (file: File) => void;
@@ -26,7 +26,11 @@ function statusLabel(status: TrackingStatus): string {
 /** Top toolbar with Start camera, Use a video file, status chip, privacy indicator, and dev FPS. */
 export function StatusBar({ onStartCamera, onSelectFile, onStop }: StatusBarProps): ReactElement {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const { inputKind, trackingStatus, cameraOn, micOn, fps } = useTrackingStore();
+  const inputKind = useTrackingStore((s) => s.inputKind);
+  const trackingStatus = useTrackingStore((s) => s.trackingStatus);
+  const cameraOn = useTrackingStore((s) => s.cameraOn);
+  const micOn = useTrackingStore((s) => s.micOn);
+  const fps = useTrackingStore((s) => s.fps);
 
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>): void => {
     const file = event.target.files?.[0];

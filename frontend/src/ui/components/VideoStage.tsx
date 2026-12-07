@@ -10,15 +10,17 @@ import { CONFIG } from '@/core/config';
 import { CameraSource } from '@/input/cameraSource';
 import { FileSource } from '@/input/fileSource';
 import type { InputSource } from '@/input/inputSource';
-import { drawSkeletonLayer, observeCanvasSize, type CanvasSize } from '@/render/skeletonLayer';
+import { observeCanvasSize, type CanvasSize } from '@/render/skeletonLayer';
+import { useSceneStore } from '@/scene/sceneStore';
 import { StatusBar } from '@/ui/components/StatusBar';
+import { useSceneLoop } from '@/ui/hooks/useSceneLoop';
 import { useTrackingStore } from '@/ui/hooks/useTrackingStore';
 import { HandTracker } from '@/vision/handTracker';
 
 const DEFAULT_ASPECT_RATIO = CONFIG.camera.width / CONFIG.camera.height;
 
 /**
- * Interactive video + skeleton stage.
+ * Interactive video, line, and skeleton stage.
  * Coordinate space: `<video>` is visually mirrored via CSS `scaleX(-1)` ONLY at render time;
  * `HandTracker` reads raw frames and emits mirrored normalized landmarks drawn directly onto `<canvas>`.
  */
@@ -32,17 +34,11 @@ export function VideoStage(): ReactElement {
   const unsubErrorRef = useRef<(() => void) | null>(null);
 
   const [aspectRatio, setAspectRatio] = useState<number>(DEFAULT_ASPECT_RATIO);
-  const { inputKind, errorMessage, setLoading, setFrameMetrics, setStopped, setError, clearError } =
-    useTrackingStore();
+  const inputKind = useTrackingStore((s) => s.inputKind);
+  const errorMessage = useTrackingStore((s) => s.errorMessage);
+  const { setLoading, setFrame, setStopped, setError, clearError } = useTrackingStore();
 
-  const clearCanvas = useCallback((): void => {
-    const canvas = canvasRef.current;
-    const ctx = canvas?.getContext('2d');
-    if (ctx) {
-      const { width, height } = canvasSizeRef.current;
-      ctx.clearRect(0, 0, width, height);
-    }
-  }, []);
+  useSceneLoop(canvasRef, canvasSizeRef);
 
   const stopPipeline = useCallback((): void => {
     trackerRef.current?.stop();
@@ -50,9 +46,9 @@ export function VideoStage(): ReactElement {
     unsubErrorRef.current = null;
     sourceRef.current?.stop();
     sourceRef.current = null;
-    clearCanvas();
+    useSceneStore.getState().cancelLiveLine();
     setStopped();
-  }, [clearCanvas, setStopped]);
+  }, [setStopped]);
 
   const startSource = useCallback(
     async (source: InputSource, isCamera: boolean): Promise<void> => {
@@ -61,7 +57,7 @@ export function VideoStage(): ReactElement {
 
       const unsubError = source.onError((err) => {
         trackerRef.current?.stop();
-        clearCanvas();
+        useSceneStore.getState().cancelLiveLine();
         setError(err.message);
       });
       unsubErrorRef.current = unsubError;
@@ -84,12 +80,10 @@ export function VideoStage(): ReactElement {
       await trackerRef.current.start(
         source.video,
         (frame) => {
-          setFrameMetrics(frame.hands.length, frame.fps);
-          const ctx = canvasRef.current?.getContext('2d');
-          if (ctx) {
-            const { width, height } = canvasSizeRef.current;
-            drawSkeletonLayer(ctx, frame.hands, width, height);
-          }
+          setFrame(frame.hands, frame.fps);
+          useSceneStore
+            .getState()
+            .processHands(frame.hands, frame.timestampMs, canvasSizeRef.current);
         },
         (modelErr) => {
           stopPipeline();
@@ -97,7 +91,7 @@ export function VideoStage(): ReactElement {
         },
       );
     },
-    [clearCanvas, setError, setFrameMetrics, setLoading, stopPipeline],
+    [setError, setFrame, setLoading, stopPipeline],
   );
 
   const handleStartCamera = useCallback((): void => {
@@ -105,8 +99,7 @@ export function VideoStage(): ReactElement {
     if (!video) {
       return;
     }
-    const camera = new CameraSource({ video, enableAudio: false });
-    void startSource(camera, true);
+    void startSource(new CameraSource({ video, enableAudio: false }), true);
   }, [startSource]);
 
   const handleSelectFile = useCallback(
@@ -115,8 +108,7 @@ export function VideoStage(): ReactElement {
       if (!video) {
         return;
       }
-      const fileSource = new FileSource({ video, file });
-      void startSource(fileSource, false);
+      void startSource(new FileSource({ video, file }), false);
     },
     [startSource],
   );

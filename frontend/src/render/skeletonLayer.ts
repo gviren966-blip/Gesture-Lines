@@ -84,8 +84,11 @@ export function drawSkeletonLayer(
   hands: readonly TrackedHand[],
   width: number,
   height: number,
+  clear = true,
 ): void {
-  ctx.clearRect(0, 0, width, height);
+  if (clear) {
+    ctx.clearRect(0, 0, width, height);
+  }
   if (hands.length === 0) {
     return;
   }

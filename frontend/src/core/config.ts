@@ -38,6 +38,12 @@ export const CONFIG = {
     /** dimensionless ratio: thumb-index tip distance / palm size to exit pinch (hysteresis high) */
     exitRatio: 0.35,
   },
+  gesture: {
+    /** frames: consecutive frames both hands must pinch before STRETCHING begins */
+    minPinchHoldFrames: 2,
+    /** milliseconds: maximum hand dropout time while STRETCHING before cancelling */
+    handLostCancelMs: 250,
+  },
   smoothing: {
     /** Hz: One Euro minimum cutoff frequency when stationary */
     oneEuroMinCutoff: 1.5,
@@ -59,6 +65,22 @@ export const CONFIG = {
     majorTickEvery: 5,
     /** pixels: default stroke thickness of a ruler line */
     defaultThicknessPx: 2.5,
+    /** milliseconds: fade-out duration when the oldest line is evicted past maxLines */
+    evictFadeMs: 600,
+    /** pixels: simple placeholder stroke width used before final ruler styling */
+    simpleLineWidthPx: 2,
+    /** pixels: dash and gap lengths for the live dashed preview segment */
+    previewDashPx: [8, 6] as readonly number[],
+  },
+  pluck: {
+    /** boolean flag (OPTIONAL): enable index-fingertip line plucking */
+    pluckEnabled: true,
+    /** normalized [0, 1]: maximum fingertip-to-line distance to trigger a pluck */
+    hitThresholdNorm: 0.025,
+    /** normalized units / second: minimum fingertip speed required to pluck */
+    minSpeedNormPerSec: 0.35,
+    /** milliseconds: minimum debounce interval between consecutive plucks on the same line */
+    debounceMs: 250,
   },
   energy: {
     /** seconds: excitation decay duration back to rest */
@@ -100,6 +122,14 @@ export const CONFIG = {
     /** HTTP status code: 204 No Content */
     noContentStatus: 204,
   },
+  shortcuts: {
+    /** key: undo last committed line */
+    undo: 'z',
+    /** key: clear all committed lines */
+    clear: 'c',
+    /** key: cancel active stretched line */
+    cancel: 'Escape',
+  },
   math: {
     /** dimensionless: floating-point tolerance for collinearity and zero-length guards */
     epsilon: 1e-9,
@@ -120,6 +150,8 @@ export const CONFIG = {
     skeletonJointColor: '#E5262B',
     /** hex sRGB string: active pinch ring highlight color */
     pinchRingColor: '#FF6A3D',
+    /** hex sRGB string: Stage 4 neutral segment stroke color */
+    simpleLineColor: '#FFFFFF',
   },
 } as const;
 
