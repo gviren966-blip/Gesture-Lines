@@ -260,6 +260,26 @@ export const CONFIG = {
     /** HTTP status code: 204 No Content */
     noContentStatus: 204,
   },
+  persistence: {
+    /** milliseconds: debounce delay before autosaving edited lines to an open session */
+    autosaveDebounceMs: 1500,
+    /** string: localStorage key remembering dismissed onboarding card */
+    onboardingStorageKey: 'gesture-lines:onboarding-dismissed',
+    /** milliseconds: auto-dismiss duration for error/status toast notifications */
+    toastDurationMs: 4200,
+  },
+  ui: {
+    /** boolean: show hand skeleton overlay by default */
+    showSkeletonDefault: true,
+    /** milliseconds: interval cycling the 3-step onboarding hint highlight */
+    onboardingStepMs: 1800,
+    /** pixels: minimum accessible interactive touch target dimension */
+    minTouchTargetPx: 44,
+    /** linear ratio [0, 0.4]: upper slider bound for continuous drone level */
+    maxDroneGain: 0.4,
+    /** milliseconds: upper slider bound for strum chord stagger */
+    maxStrumStaggerMs: 100,
+  },
   shortcuts: {
     /** key: undo last committed line */
     undo: 'z',

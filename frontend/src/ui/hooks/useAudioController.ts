@@ -10,6 +10,7 @@ import { SpeechCommandController, type VoiceCommand } from '@/input/speechComman
 import type { LineIntersection } from '@/scene/intersections';
 import { useSceneStore } from '@/scene/sceneStore';
 import { useAudioStore } from '@/ui/hooks/useAudioStore';
+import { useSettingsStore } from '@/ui/hooks/useSettingsStore';
 import { useTrackingStore } from '@/ui/hooks/useTrackingStore';
 import type { CommittedLineEndpoints } from '@/vision/gestureMachine';
 
@@ -41,6 +42,9 @@ export function useAudioController(onStopSource: () => void): AudioController {
   const sfxEnabled = useAudioStore((s) => s.sfxEnabled);
   const voiceCommandsEnabled = useAudioStore((s) => s.voiceCommandsEnabled);
   const fileAudioMuted = useAudioStore((s) => s.fileAudioMuted);
+  const masterVolume = useSettingsStore((s) => s.masterVolume);
+  const reverbMix = useSettingsStore((s) => s.reverbMix);
+  const droneGain = useSettingsStore((s) => s.droneGain);
 
   const ensureNodes = useCallback(() => {
     engineRef.current ??= new AudioEngine();
@@ -56,7 +60,11 @@ export function useAudioController(onStopSource: () => void): AudioController {
   }, []);
 
   const unlockAudio = useCallback(async (): Promise<void> => {
-    const { engine } = ensureNodes();
+    const { engine, sfx } = ensureNodes();
+    const s = useSettingsStore.getState();
+    engine.setMasterVolume(s.masterVolume);
+    engine.setReverbMix(s.reverbMix);
+    sfx.setDroneGain(s.droneGain);
     const ctx = await engine.resume();
     useAudioStore.getState().setAudioReady(ctx !== null && engine.isReady());
   }, [ensureNodes]);
@@ -64,6 +72,18 @@ export function useAudioController(onStopSource: () => void): AudioController {
   useEffect(() => {
     sfxRef.current?.setEnabled(sfxEnabled);
   }, [sfxEnabled]);
+
+  useEffect(() => {
+    engineRef.current?.setMasterVolume(masterVolume);
+  }, [masterVolume]);
+
+  useEffect(() => {
+    engineRef.current?.setReverbMix(reverbMix);
+  }, [reverbMix]);
+
+  useEffect(() => {
+    sfxRef.current?.setDroneGain(droneGain);
+  }, [droneGain]);
 
   useEffect(() => {
     analyserRef.current?.setSpeakerMuted(fileAudioMuted);
@@ -157,6 +177,7 @@ export function useAudioController(onStopSource: () => void): AudioController {
       nowMs: number,
     ): number => {
       if (sfxRef.current) {
+        const { strumStaggerMs, pluckEnabled } = useSettingsStore.getState();
         bridgeRef.current.step(
           sfxRef.current,
           hands,
@@ -165,6 +186,8 @@ export function useAudioController(onStopSource: () => void): AudioController {
           intersections,
           useSceneStore.getState().lastPluck,
           nowMs,
+          strumStaggerMs,
+          pluckEnabled,
         );
       }
       const micEnabled = useAudioStore.getState().micReactiveEnabled;

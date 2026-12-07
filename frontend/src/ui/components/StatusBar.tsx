@@ -1,11 +1,11 @@
-import { useRef, type ChangeEvent, type ReactElement } from 'react';
+import type { ReactElement } from 'react';
+import { useSessionStore, type SaveStatus } from '@/ui/hooks/useSessionStore';
 import { useTrackingStore, type TrackingStatus } from '@/ui/hooks/useTrackingStore';
 
-/** Props for the Stage 3/4 top control and status bar. */
+/** Props for the Stage 7 top header bar. */
 export interface StatusBarProps {
-  readonly onStartCamera: () => void;
-  readonly onSelectFile: (file: File) => void;
-  readonly onStop: () => void;
+  readonly drawerOpen: boolean;
+  readonly onToggleDrawer: () => void;
 }
 
 function statusLabel(status: TrackingStatus): string {
@@ -17,15 +17,27 @@ function statusLabel(status: TrackingStatus): string {
     case 'no_hand':
       return 'No hand';
     case 'error':
-      return 'Error';
+      return 'Attention';
     case 'idle':
       return 'Ready';
   }
 }
 
-/** Top toolbar with Start camera, Use a video file, status chip, privacy indicator, and dev FPS. */
-export function StatusBar({ onStartCamera, onSelectFile, onStop }: StatusBarProps): ReactElement {
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+function saveLabel(status: SaveStatus): string {
+  switch (status) {
+    case 'saving':
+      return 'Saving…';
+    case 'saved':
+      return 'Saved';
+    case 'error':
+      return 'Save failed';
+    case 'idle':
+      return 'Unsaved';
+  }
+}
+
+/** Top header showing title, tracking status chip, session save state, privacy flags, and drawer toggle. */
+export function StatusBar({ drawerOpen, onToggleDrawer }: StatusBarProps): ReactElement {
   const inputKind = useTrackingStore((s) => s.inputKind);
   const trackingStatus = useTrackingStore((s) => s.trackingStatus);
   const cameraOn = useTrackingStore((s) => s.cameraOn);
@@ -33,21 +45,23 @@ export function StatusBar({ onStartCamera, onSelectFile, onStop }: StatusBarProp
   const fps = useTrackingStore((s) => s.fps);
   const renderMs = useTrackingStore((s) => s.renderMs);
 
-  const handleFileChange = (event: ChangeEvent<HTMLInputElement>): void => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (file) {
-      onSelectFile(file);
-    }
-  };
+  const sessions = useSessionStore((s) => s.sessions);
+  const activeSessionId = useSessionStore((s) => s.activeSessionId);
+  const saveStatus = useSessionStore((s) => s.saveStatus);
+  const activeSession = sessions.find((s) => s.id === activeSessionId);
 
   return (
-    <header className="gl-toolbar">
+    <header className="gl-header">
       <div className="gl-brand">
-        <span className="gl-title">Gesture Lines</span>
+        <h1 className="gl-title">Gesture Lines</h1>
         <span className={`gl-status-chip gl-status-${trackingStatus}`} role="status">
           {statusLabel(trackingStatus)}
         </span>
+        {activeSession && (
+          <span className="gl-status-chip" aria-live="polite">
+            {activeSession.name} · {saveLabel(saveStatus)}
+          </span>
+        )}
         {import.meta.env.DEV && (
           <span className="gl-fps-badge" aria-label="Tracking and render timing">
             {inputKind !== null ? `${String(fps)} fps · ` : ''}
@@ -56,7 +70,7 @@ export function StatusBar({ onStartCamera, onSelectFile, onStop }: StatusBarProp
         )}
       </div>
 
-      <div className="gl-controls">
+      <div className="gl-header-right">
         <span className="gl-privacy-indicator" aria-live="polite">
           <span className={`gl-dot ${cameraOn ? 'is-on' : ''}`} />
           {cameraOn ? 'Camera ON' : 'Camera OFF'}
@@ -67,35 +81,14 @@ export function StatusBar({ onStartCamera, onSelectFile, onStop }: StatusBarProp
 
         <button
           type="button"
-          className="gl-btn gl-btn-primary"
-          onClick={onStartCamera}
-          disabled={trackingStatus === 'loading'}
+          className={`gl-btn ${drawerOpen ? 'gl-btn-active' : ''}`}
+          onClick={onToggleDrawer}
+          aria-expanded={drawerOpen}
+          aria-label="Toggle sessions and recordings drawer"
+          title="Open or collapse Sessions & Recordings drawer"
         >
-          Start camera
+          Sessions
         </button>
-
-        <button
-          type="button"
-          className="gl-btn"
-          onClick={() => fileInputRef.current?.click()}
-          disabled={trackingStatus === 'loading'}
-        >
-          Use a video file
-        </button>
-
-        {inputKind !== null && (
-          <button type="button" className="gl-btn gl-btn-ghost" onClick={onStop}>
-            Stop
-          </button>
-        )}
-
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="video/*"
-          className="gl-sr-only"
-          onChange={handleFileChange}
-        />
       </div>
     </header>
   );

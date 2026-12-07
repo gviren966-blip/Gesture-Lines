@@ -34,6 +34,13 @@ class HealthResponse(BaseModel):
     version: str
 
 
+class CapabilitiesResponse(BaseModel):
+    """Server capability flags exposed to the frontend UI."""
+
+    transcription: bool
+    maxUploadMb: int
+
+
 class LineInput(BaseModel):
     """Single normalized line input used when replacing a session's line set."""
 

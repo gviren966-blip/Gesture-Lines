@@ -3,236 +3,163 @@ import {
   useEffect,
   useRef,
   useState,
+  type ChangeEvent,
   type CSSProperties,
   type ReactElement,
 } from 'react';
 import { CONFIG } from '@/core/config';
-import { CameraSource } from '@/input/cameraSource';
-import { FileSource } from '@/input/fileSource';
-import type { InputSource } from '@/input/inputSource';
 import { observeCanvasSize, type CanvasSize } from '@/render/skeletonLayer';
 import { useSceneStore } from '@/scene/sceneStore';
-import { AudioControls } from '@/ui/components/AudioControls';
+import { ControlBar } from '@/ui/components/ControlBar';
+import { OnboardingCard } from '@/ui/components/OnboardingCard';
+import { SessionsPanel } from '@/ui/components/SessionsPanel';
+import { StageStateOverlay } from '@/ui/components/StageStateOverlay';
 import { StatusBar } from '@/ui/components/StatusBar';
+import { ToastHost } from '@/ui/components/ToastHost';
 import { useAudioController } from '@/ui/hooks/useAudioController';
 import { useAudioStore } from '@/ui/hooks/useAudioStore';
+import { useAutosave } from '@/ui/hooks/useAutosave';
+import { useInputPipeline } from '@/ui/hooks/useInputPipeline';
 import { useSceneLoop } from '@/ui/hooks/useSceneLoop';
+import { useSessionStore } from '@/ui/hooks/useSessionStore';
+import { useSettingsStore } from '@/ui/hooks/useSettingsStore';
 import { useTrackingStore } from '@/ui/hooks/useTrackingStore';
-import { HandTracker } from '@/vision/handTracker';
 
 const DEFAULT_ASPECT_RATIO = CONFIG.camera.width / CONFIG.camera.height;
 
-/**
- * Interactive video, line, audio, and skeleton stage.
- * Coordinate space: `<video>` is visually mirrored via CSS `scaleX(-1)` ONLY at render time;
- * `HandTracker` reads raw frames and emits mirrored normalized landmarks drawn directly onto `<canvas>`.
- */
+/** Main application shell featuring the 16:9 hero stage, control bar, and collapsible drawer. */
 export function VideoStage(): ReactElement {
   const stageBoxRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const quickFileRef = useRef<HTMLInputElement | null>(null);
   const canvasSizeRef = useRef<CanvasSize>({ width: 1, height: 1 });
-  const sourceRef = useRef<InputSource | null>(null);
-  const trackerRef = useRef<HandTracker | null>(null);
-  const unsubErrorRef = useRef<(() => void) | null>(null);
   const stopRef = useRef<() => void>(() => {});
 
   const [aspectRatio, setAspectRatio] = useState<number>(DEFAULT_ASPECT_RATIO);
-  const inputKind = useTrackingStore((s) => s.inputKind);
-  const errorMessage = useTrackingStore((s) => s.errorMessage);
-  const { setLoading, setFrame, setStopped, setError, clearError } = useTrackingStore();
+  const [drawerOpen, setDrawerOpen] = useState<boolean>(true);
+
+  const micOn = useTrackingStore((s) => s.micOn);
+  const sfxEnabled = useAudioStore((s) => s.sfxEnabled);
+  const headphoneTipDismissed = useAudioStore((s) => s.headphoneTipDismissed);
+  const lineCountCap = useSettingsStore((s) => s.lineCountCap);
 
   const audio = useAudioController(
     useCallback(() => {
       stopRef.current();
     }, []),
   );
+  const pipeline = useInputPipeline(videoRef, canvasSizeRef, audio, stopRef);
   useSceneLoop(canvasRef, canvasSizeRef, audio);
-
-  const stopPipeline = useCallback((): void => {
-    trackerRef.current?.stop();
-    unsubErrorRef.current?.();
-    unsubErrorRef.current = null;
-    sourceRef.current?.stop();
-    sourceRef.current = null;
-    audio.detachInputAudio();
-    useSceneStore.getState().cancelLiveLine();
-    setStopped();
-  }, [audio, setStopped]);
-
-  stopRef.current = stopPipeline;
-
-  const startSource = useCallback(
-    async (source: InputSource, isCamera: boolean): Promise<void> => {
-      stopPipeline();
-      await audio.unlockAudio();
-      setLoading(source.kind, isCamera, false);
-
-      const unsubError = source.onError((err) => {
-        trackerRef.current?.stop();
-        audio.detachInputAudio();
-        useSceneStore.getState().cancelLiveLine();
-        setError(err.message);
-      });
-      unsubErrorRef.current = unsubError;
-      sourceRef.current = source;
-
-      try {
-        await source.start();
-      } catch (err) {
-        sourceRef.current = null;
-        unsubError();
-        unsubErrorRef.current = null;
-        setError(err instanceof Error ? err.message : 'Unable to start video input.');
-        return;
-      }
-
-      if (source instanceof CameraSource) {
-        await audio.syncCameraMic(source.getStream());
-      } else {
-        audio.syncFileAudio(source.video);
-      }
-
-      if (!trackerRef.current) {
-        trackerRef.current = new HandTracker();
-      }
-      await trackerRef.current.start(
-        source.video,
-        (frame) => {
-          setFrame(frame.hands, frame.fps);
-          useSceneStore
-            .getState()
-            .processHands(frame.hands, frame.timestampMs, canvasSizeRef.current);
-        },
-        (modelErr) => {
-          stopPipeline();
-          setError(modelErr);
-        },
-      );
-    },
-    [audio, setError, setFrame, setLoading, stopPipeline],
-  );
-
-  const handleStartCamera = useCallback((): void => {
-    const video = videoRef.current;
-    if (!video) {
-      return;
-    }
-    const enableAudio = useAudioStore.getState().micReactiveEnabled;
-    void startSource(new CameraSource({ video, enableAudio }), true);
-  }, [startSource]);
-
-  const handleSelectFile = useCallback(
-    (file: File): void => {
-      const video = videoRef.current;
-      if (!video) {
-        return;
-      }
-      void startSource(new FileSource({ video, file }), false);
-    },
-    [startSource],
-  );
-
-  const handleToggleSfx = useCallback(
-    (next: boolean): void => {
-      void audio.unlockAudio();
-      useAudioStore.getState().setSfxEnabled(next);
-    },
-    [audio],
-  );
-
-  const handleToggleMicReactive = useCallback(
-    (next: boolean): void => {
-      useAudioStore.getState().setMicReactiveEnabled(next);
-      void audio.unlockAudio().then(() => {
-        const src = sourceRef.current;
-        if (src instanceof CameraSource) {
-          void audio.syncCameraMic(src.getStream());
-        } else if (src) {
-          audio.syncFileAudio(src.video);
-        }
-      });
-    },
-    [audio],
-  );
+  useAutosave();
 
   useEffect(() => {
-    const stageBox = stageBoxRef.current;
-    const canvas = canvasRef.current;
-    if (!stageBox || !canvas) {
+    pipeline.syncLineCap(lineCountCap);
+  }, [lineCountCap, pipeline]);
+
+  useEffect(() => {
+    if (!stageBoxRef.current || !canvasRef.current) {
       return;
     }
-    return observeCanvasSize(canvas, stageBox, (size) => {
+    return observeCanvasSize(canvasRef.current, stageBoxRef.current, (size) => {
       canvasSizeRef.current = size;
     });
   }, []);
 
-  useEffect(() => {
-    return () => {
-      trackerRef.current?.dispose();
-      trackerRef.current = null;
-      unsubErrorRef.current?.();
-      sourceRef.current?.stop();
-    };
-  }, []);
+  const handleQuickFileChange = (event: ChangeEvent<HTMLInputElement>): void => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (file) {
+      pipeline.selectFile(file);
+    }
+  };
 
   return (
     <div className="gl-shell">
       <StatusBar
-        onStartCamera={handleStartCamera}
-        onSelectFile={handleSelectFile}
-        onStop={stopPipeline}
-      />
-
-      <AudioControls
-        onToggleSfx={handleToggleSfx}
-        onToggleMicReactive={handleToggleMicReactive}
-        onToggleFileMute={(muted) => {
-          useAudioStore.getState().setFileAudioMuted(muted);
-        }}
-        onToggleVoiceCommands={(next) => {
-          useAudioStore.getState().setVoiceCommandsEnabled(next);
+        drawerOpen={drawerOpen}
+        onToggleDrawer={() => {
+          setDrawerOpen((prev) => !prev);
         }}
       />
 
-      {errorMessage && (
-        <div className="gl-error-banner" role="alert">
-          <span>{errorMessage}</span>
-          <button type="button" className="gl-btn gl-btn-ghost" onClick={clearError}>
-            Dismiss
+      {micOn && sfxEnabled && !headphoneTipDismissed && (
+        <div className="gl-tip-banner" role="note">
+          <span>
+            Tip: Headphones are recommended when mic-reactive mode and SFX speakers are both active.
+          </span>
+          <button
+            type="button"
+            className="gl-btn gl-btn-ghost"
+            onClick={() => {
+              useAudioStore.getState().dismissHeadphoneTip();
+            }}
+          >
+            Got it
           </button>
         </div>
       )}
 
-      <main className="gl-stage-host">
-        <div
-          ref={stageBoxRef}
-          className="gl-stage-box"
-          style={{ '--stage-ar': String(aspectRatio) } as CSSProperties}
-        >
-          <video
-            ref={videoRef}
-            className="gl-video-mirrored"
-            playsInline
-            onLoadedMetadata={(e) => {
-              const vid = e.currentTarget;
-              if (vid.videoWidth > 0 && vid.videoHeight > 0) {
-                setAspectRatio(vid.videoWidth / vid.videoHeight);
-              }
+      <div className="gl-workspace">
+        <main className="gl-hero-column">
+          <div
+            ref={stageBoxRef}
+            className="gl-stage-box"
+            style={{ '--stage-ar': String(aspectRatio) } as CSSProperties}
+          >
+            <video
+              ref={videoRef}
+              className="gl-video-mirrored"
+              playsInline
+              onLoadedMetadata={(e) => {
+                const vid = e.currentTarget;
+                if (vid.videoWidth > 0 && vid.videoHeight > 0) {
+                  setAspectRatio(vid.videoWidth / vid.videoHeight);
+                }
+              }}
+            />
+            <canvas ref={canvasRef} className="gl-overlay-canvas" />
+            <StageStateOverlay
+              onStartCamera={pipeline.startCamera}
+              onPickFile={() => {
+                quickFileRef.current?.click();
+              }}
+            />
+            <OnboardingCard />
+          </div>
+
+          <ControlBar
+            onStartCamera={pipeline.startCamera}
+            onStopSource={pipeline.stop}
+            onSelectFile={pipeline.selectFile}
+            onToggleMicReactive={pipeline.toggleMicReactive}
+            onToggleSfx={(next) => {
+              void audio.unlockAudio();
+              useAudioStore.getState().setSfxEnabled(next);
+            }}
+            onUndo={() => {
+              useSceneStore.getState().undo();
+            }}
+            onClear={() => {
+              useSceneStore.getState().clear();
+            }}
+            onSaveSession={() => {
+              void useSessionStore.getState().saveCurrentLines(false);
             }}
           />
-          <canvas ref={canvasRef} className="gl-overlay-canvas" />
-          {inputKind === null && (
-            <div className="gl-empty-overlay">
-              <p>
-                Click <strong>Start camera</strong> or choose <strong>Use a video file</strong> to
-                track hands in the browser. Video never leaves your device unless you record and
-                upload.
-              </p>
-            </div>
-          )}
-        </div>
-      </main>
+        </main>
+
+        {drawerOpen && <SessionsPanel />}
+      </div>
+
+      <input
+        ref={quickFileRef}
+        type="file"
+        accept="video/*"
+        className="gl-sr-only"
+        onChange={handleQuickFileChange}
+      />
+      <ToastHost />
     </div>
   );
 }

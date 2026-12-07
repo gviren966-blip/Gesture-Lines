@@ -4,6 +4,7 @@ import { StageRenderer } from '@/render/renderer';
 import type { CanvasSize } from '@/render/skeletonLayer';
 import { useSceneStore } from '@/scene/sceneStore';
 import type { AudioController } from '@/ui/hooks/useAudioController';
+import { useSettingsStore } from '@/ui/hooks/useSettingsStore';
 import { useTrackingStore } from '@/ui/hooks/useTrackingStore';
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -56,6 +57,7 @@ export function useSceneLoop(
           liveHueIndex: nextHueIndex,
           intersections,
           hands,
+          showSkeleton: useSettingsStore.getState().showSkeleton,
           micLevel,
           width: size.width,
           height: size.height,

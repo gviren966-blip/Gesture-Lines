@@ -14,6 +14,7 @@ export interface StageRenderInput {
   readonly liveHueIndex: number;
   readonly intersections: readonly LineIntersection[];
   readonly hands: readonly TrackedHand[];
+  readonly showSkeleton?: boolean;
   readonly micLevel?: number;
   readonly width: number;
   readonly height: number;
@@ -49,6 +50,7 @@ export class StageRenderer {
       liveHueIndex,
       intersections,
       hands,
+      showSkeleton = true,
       micLevel = 0,
       width,
       height,
@@ -83,7 +85,9 @@ export class StageRenderer {
       nowMs,
     });
     this.particlePool.draw(ctx);
-    drawSkeletonLayer(ctx, hands, width, height, false);
+    if (showSkeleton) {
+      drawSkeletonLayer(ctx, hands, width, height, false);
+    }
 
     return performance.now() - startMs;
   }

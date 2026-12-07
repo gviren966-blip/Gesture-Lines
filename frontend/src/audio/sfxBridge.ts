@@ -28,6 +28,8 @@ export class SfxFrameBridge {
     intersections: readonly LineIntersection[],
     lastPluck: PluckEvent | null,
     nowMs: number,
+    strumStaggerMs: number = CONFIG.audio.strumStaggerMs,
+    pluckSfxEnabled = true,
   ): void {
     for (const hand of hands) {
       const prev = this.prevPinchByHand.get(hand.id) ?? false;
@@ -67,15 +69,17 @@ export class SfxFrameBridge {
     }
 
     const speed = lastPluck?.speed ?? 0.7;
-    pluckedLines.forEach((line, idx) => {
-      const midX = (line.a.x + line.b.x) * 0.5;
-      sfx.playPluck({
-        lengthNorm: dist(line.a, line.b),
-        pan: xToStereoPan(lastPluck?.lineId === line.id ? lastPluck.point.x : midX),
-        speed,
-        delayMs: idx * CONFIG.audio.strumStaggerMs,
+    if (pluckSfxEnabled) {
+      pluckedLines.forEach((line, idx) => {
+        const midX = (line.a.x + line.b.x) * 0.5;
+        sfx.playPluck({
+          lengthNorm: dist(line.a, line.b),
+          pan: xToStereoPan(lastPluck?.lineId === line.id ? lastPluck.point.x : midX),
+          speed,
+          delayMs: idx * strumStaggerMs,
+        });
       });
-    });
+    }
 
     sfx.updateDrone(totalEnergy);
     const hotCrossings = intersections.filter((hit) => {

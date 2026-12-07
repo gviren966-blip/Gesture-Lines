@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { TrackedHand } from '@/core/types';
+import type { InputErrorCode } from '@/input/inputSource';
 
 /** High-level tracking lifecycle status displayed in the UI status chip. */
 export type TrackingStatus = 'idle' | 'loading' | 'tracking' | 'no_hand' | 'error';
@@ -7,7 +8,7 @@ export type TrackingStatus = 'idle' | 'loading' | 'tracking' | 'no_hand' | 'erro
 /** Active video source mode. */
 export type ActiveInputKind = 'camera' | 'file' | null;
 
-/** Zustand store state for Stage 3/4 input and tracking controls. */
+/** Zustand store state for input, tracking, and designed error states. */
 export interface TrackingStoreState {
   readonly inputKind: ActiveInputKind;
   readonly trackingStatus: TrackingStatus;
@@ -17,12 +18,13 @@ export interface TrackingStoreState {
   readonly renderMs: number;
   readonly hands: readonly TrackedHand[];
   readonly errorMessage: string | null;
+  readonly errorCode: InputErrorCode | null;
   setLoading: (kind: Exclude<ActiveInputKind, null>, cameraOn: boolean, micOn: boolean) => void;
   setFrame: (hands: readonly TrackedHand[], fps: number) => void;
   setRenderMs: (renderMs: number) => void;
   setMicOn: (micOn: boolean) => void;
   setStopped: () => void;
-  setError: (message: string) => void;
+  setError: (message: string, code?: InputErrorCode | null) => void;
   clearError: () => void;
 }
 
@@ -36,6 +38,7 @@ export const useTrackingStore = create<TrackingStoreState>((set) => ({
   renderMs: 0,
   hands: [],
   errorMessage: null,
+  errorCode: null,
   setLoading: (kind, cameraOn, micOn) => {
     set({
       inputKind: kind,
@@ -45,6 +48,7 @@ export const useTrackingStore = create<TrackingStoreState>((set) => ({
       fps: 0,
       hands: [],
       errorMessage: null,
+      errorCode: null,
     });
   },
   setFrame: (hands, fps) => {
@@ -70,7 +74,7 @@ export const useTrackingStore = create<TrackingStoreState>((set) => ({
       hands: [],
     });
   },
-  setError: (message) => {
+  setError: (message, code = null) => {
     set({
       trackingStatus: 'error',
       cameraOn: false,
@@ -78,9 +82,10 @@ export const useTrackingStore = create<TrackingStoreState>((set) => ({
       fps: 0,
       hands: [],
       errorMessage: message,
+      errorCode: code,
     });
   },
   clearError: () => {
-    set({ errorMessage: null });
+    set({ errorMessage: null, errorCode: null });
   },
 }));

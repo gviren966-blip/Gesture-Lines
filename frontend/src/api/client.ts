@@ -2,6 +2,7 @@ import { CONFIG } from '@/core/config';
 import type { components } from '@/api/types.generated';
 
 type Schemas = components['schemas'];
+export type CapabilitiesResponse = Schemas['CapabilitiesResponse'];
 export type ErrorResponse = Schemas['ErrorResponse'];
 export type HealthResponse = Schemas['HealthResponse'];
 export type LineInput = Schemas['LineInput'];
@@ -95,6 +96,11 @@ function jsonInit(method: string, body: unknown): RequestInit {
 /** Fetch backend health and version (`GET /api/health`). */
 export function getHealth(): Promise<HealthResponse> {
   return requestJson<HealthResponse>('/health');
+}
+
+/** Fetch backend capabilities and upload limits (`GET /api/capabilities`). */
+export function getCapabilities(): Promise<CapabilitiesResponse> {
+  return requestJson<CapabilitiesResponse>('/capabilities');
 }
 
 /** List all saved drawing sessions (`GET /api/sessions`). */

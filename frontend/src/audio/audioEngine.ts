@@ -31,6 +31,7 @@ export class AudioEngine {
   private compressor: DynamicsCompressorNode | null = null;
   private convolver: ConvolverNode | null = null;
   private volume: number = CONFIG.audio.masterGain;
+  private reverbMix: number = CONFIG.audio.reverbMix;
 
   /** Return true once the AudioContext has been initialized and resumed. */
   isReady(): boolean {
@@ -86,6 +87,18 @@ export class AudioEngine {
     }
   }
 
+  /** Smoothly adjust procedural reverb wet send mix in `[0, 1]`. */
+  setReverbMix(mix: number): void {
+    this.reverbMix = Math.max(0, Math.min(1, mix));
+    if (this.ctx && this.wetGain) {
+      this.wetGain.gain.setTargetAtTime(
+        this.reverbMix,
+        this.ctx.currentTime,
+        CONFIG.audio.stretchSmoothSeconds,
+      );
+    }
+  }
+
   /** Disconnect all audio nodes and close the shared `AudioContext`. */
   dispose(): void {
     if (!this.ctx) {
@@ -113,7 +126,7 @@ export class AudioEngine {
     const compressor = ctx.createDynamicsCompressor();
     const masterGain = ctx.createGain();
 
-    wetGain.gain.value = CONFIG.audio.reverbMix;
+    wetGain.gain.value = this.reverbMix;
     convolver.buffer = buildImpulseResponse(ctx, CONFIG.audio.reverbSeconds);
 
     compressor.threshold.value = CONFIG.audio.compressorThresholdDb;

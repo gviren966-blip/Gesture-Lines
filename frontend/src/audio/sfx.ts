@@ -40,6 +40,7 @@ export class SoundEffects {
   private droneOscRoot: OscillatorNode | null = null;
   private droneOscOct: OscillatorNode | null = null;
   private droneGain: GainNode | null = null;
+  private maxDroneGain: number = CONFIG.audio.droneGain;
   private lastSparkSweepMs = -Infinity;
 
   constructor(engine: AudioEngine) {
@@ -123,6 +124,11 @@ export class SoundEffects {
     );
   }
 
+  /** Set peak continuous low drone gain live (`[0, maxDroneGain]`). */
+  setDroneGain(gain: number): void {
+    this.maxDroneGain = Math.max(0, gain);
+  }
+
   /** Modulate the continuous ~135 Hz + octave drone according to total scene line energy. */
   updateDrone(totalLineEnergy: number): void {
     const bus = this.activeBus();
@@ -133,7 +139,8 @@ export class SoundEffects {
     this.ensureDrone(ctx, bus);
     const norm = clampUnit(totalLineEnergy / DRONE_ENERGY_NORM_DIV);
     const target =
-      CONFIG.audio.droneIdleGain + (CONFIG.audio.droneGain - CONFIG.audio.droneIdleGain) * norm;
+      CONFIG.audio.droneIdleGain +
+      Math.max(0, this.maxDroneGain - CONFIG.audio.droneIdleGain) * norm;
     this.rampDroneTo(target);
   }
 
