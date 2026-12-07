@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { CONFIG } from '@/core/config';
-import type { TrackedHand } from '@/core/types';
+import type { Landmark, TrackedHand } from '@/core/types';
 import { lineColorForHue, lineOpacity } from '@/scene/lineModel';
 import { useSceneStore } from '@/scene/sceneStore';
 
@@ -11,10 +11,12 @@ function hand(
   y: number,
   isPinching: boolean,
 ): TrackedHand {
+  const landmarks: Landmark[] = Array.from({ length: 21 }, () => ({ x: 0, y: 0, z: 0 }));
+  landmarks[8] = { x, y, z: 0 };
   return {
     id,
     hand: side,
-    landmarks: [],
+    landmarks,
     thumbTip: { x, y },
     indexTip: { x, y },
     pinchMidpoint: { x, y },

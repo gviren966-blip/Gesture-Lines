@@ -3,27 +3,40 @@ import { pointToSegmentDistance, segmentIntersection } from '@/core/math/geometr
 import { dist, dot, lerp, sub } from '@/core/math/vec';
 import type { Line, TrackedHand, Vec2 } from '@/core/types';
 
-/** Event emitted when a fast-moving index fingertip plucks a committed line. */
+/** Event emitted when a moving fingertip crosses or brushes a committed line. */
 export interface PluckEvent {
   readonly lineId: string;
   readonly handId: string;
-  readonly positionT: number;
+  readonly fingerIndex: number;
+  readonly positionAlongLine: number;
+  readonly speed: number;
   readonly point: Vec2;
-  readonly timestampMs: number;
+  readonly timestamp: number;
 }
 
-/** Tunable thresholds for pure pluck detection. */
+/** Tunable thresholds for pure fingertip pluck detection. */
 export interface PluckOptions {
   readonly enabled: boolean;
+  readonly fingertips: readonly number[];
   readonly hitThresholdNorm: number;
   readonly minSpeedNormPerSec: number;
+  readonly maxSpeedNormPerSec: number;
   readonly debounceMs: number;
 }
 
 interface TipSample {
   readonly pos: Vec2;
-  readonly timestampMs: number;
+  readonly timestamp: number;
 }
+
+const DEFAULT_PLUCK_OPTIONS: PluckOptions = {
+  enabled: CONFIG.pluck.pluckEnabled,
+  fingertips: CONFIG.pluck.fingertips,
+  hitThresholdNorm: CONFIG.pluck.hitThresholdNorm,
+  minSpeedNormPerSec: CONFIG.pluck.minSpeedNormPerSec,
+  maxSpeedNormPerSec: CONFIG.pluck.maxSpeedNormPerSec,
+  debounceMs: CONFIG.pluck.debounceMs,
+};
 
 function clampUnit(value: number): number {
   return Math.max(0, Math.min(1, value));
@@ -39,92 +52,102 @@ function projectionParameter(point: Vec2, a: Vec2, b: Vec2): number {
 }
 
 /**
- * Pure fingertip pluck detector (no DOM or store side effects).
+ * Pure fingertip pluck detector for all configured fingertips across both hands.
  * Coordinate space: MIRRORED normalized [0, 1] coordinates.
  */
 export class PluckDetector {
-  private readonly prevTipByHand = new Map<string, TipSample>();
+  private readonly prevTipByFinger = new Map<string, TipSample>();
   private readonly lastPluckByLine = new Map<string, number>();
 
   /**
-   * Check whether any moving index fingertip (landmark 8) crossed or brushed an active line.
-   * Returns emitted `PluckEvent[]` debounced per line.
+   * Detect `(line, finger)` crossings at `timestamp` and emit one `PluckEvent` per hit.
+   * Applies per-line debounce across frames while allowing multiple fingers or lines in one frame.
    */
   step(
     hands: readonly TrackedHand[],
     lines: readonly Line[],
-    timestampMs: number,
-    options: PluckOptions = {
-      enabled: CONFIG.pluck.pluckEnabled,
-      hitThresholdNorm: CONFIG.pluck.hitThresholdNorm,
-      minSpeedNormPerSec: CONFIG.pluck.minSpeedNormPerSec,
-      debounceMs: CONFIG.pluck.debounceMs,
-    },
+    timestamp: number,
+    options: PluckOptions = DEFAULT_PLUCK_OPTIONS,
   ): PluckEvent[] {
     if (!options.enabled) {
-      this.prevTipByHand.clear();
+      this.prevTipByFinger.clear();
       return [];
     }
 
     const activeHandIds = new Set(hands.map((h) => h.id));
-    for (const key of this.prevTipByHand.keys()) {
-      if (!activeHandIds.has(key)) {
-        this.prevTipByHand.delete(key);
+    for (const key of this.prevTipByFinger.keys()) {
+      const handId = key.split(':')[0] ?? '';
+      if (!activeHandIds.has(handId)) {
+        this.prevTipByFinger.delete(key);
       }
     }
 
     const activeLines = lines.filter((line) => line.evictingAt === null);
     const events: PluckEvent[] = [];
+    const pluckedLineIdsThisFrame = new Set<string>();
 
     for (const hand of hands) {
-      const tip = hand.indexTip;
-      const prev = this.prevTipByHand.get(hand.id);
-      this.prevTipByHand.set(hand.id, { pos: tip, timestampMs });
+      for (const fingerIndex of options.fingertips) {
+        const landmark = hand.landmarks[fingerIndex];
+        if (!landmark) {
+          continue;
+        }
+        const tip: Vec2 = { x: landmark.x, y: landmark.y };
+        const fingerKey = `${hand.id}:${String(fingerIndex)}`;
+        const prev = this.prevTipByFinger.get(fingerKey);
+        this.prevTipByFinger.set(fingerKey, { pos: tip, timestamp });
 
-      if (!prev) {
-        continue;
-      }
-      const dtSeconds = (timestampMs - prev.timestampMs) / CONFIG.smoothing.msPerSecond;
-      if (dtSeconds <= CONFIG.math.epsilon) {
-        continue;
-      }
-
-      const speed = dist(tip, prev.pos) / dtSeconds;
-      if (speed < options.minSpeedNormPerSec) {
-        continue;
-      }
-
-      for (const line of activeLines) {
-        const lastPluck = this.lastPluckByLine.get(line.id);
-        if (lastPluck !== undefined && timestampMs - lastPluck < options.debounceMs) {
+        if (!prev) {
+          continue;
+        }
+        const dtSeconds = (timestamp - prev.timestamp) / CONFIG.smoothing.msPerSecond;
+        if (dtSeconds <= CONFIG.math.epsilon) {
           continue;
         }
 
-        const crossing = segmentIntersection(prev.pos, tip, line.a, line.b);
-        const nearTip = pointToSegmentDistance(tip, line.a, line.b) <= options.hitThresholdNorm;
-        if (!crossing && !nearTip) {
+        const rawSpeed = dist(tip, prev.pos) / dtSeconds;
+        if (rawSpeed < options.minSpeedNormPerSec) {
           continue;
         }
+        const normalizedSpeed = clampUnit(rawSpeed / options.maxSpeedNormPerSec);
 
-        const hitPoint = crossing ?? tip;
-        const positionT = projectionParameter(hitPoint, line.a, line.b);
-        this.lastPluckByLine.set(line.id, timestampMs);
-        events.push({
-          lineId: line.id,
-          handId: hand.id,
-          positionT,
-          point: lerp(line.a, line.b, positionT),
-          timestampMs,
-        });
+        for (const line of activeLines) {
+          const lastPluck = this.lastPluckByLine.get(line.id);
+          if (lastPluck !== undefined && timestamp - lastPluck < options.debounceMs) {
+            continue;
+          }
+
+          const crossing = segmentIntersection(prev.pos, tip, line.a, line.b);
+          const nearTip = pointToSegmentDistance(tip, line.a, line.b) <= options.hitThresholdNorm;
+          if (!crossing && !nearTip) {
+            continue;
+          }
+
+          const hitPoint = crossing ?? tip;
+          const positionAlongLine = projectionParameter(hitPoint, line.a, line.b);
+          pluckedLineIdsThisFrame.add(line.id);
+          events.push({
+            lineId: line.id,
+            handId: hand.id,
+            fingerIndex,
+            positionAlongLine,
+            speed: normalizedSpeed,
+            point: lerp(line.a, line.b, positionAlongLine),
+            timestamp,
+          });
+        }
       }
     }
 
+    for (const lineId of pluckedLineIdsThisFrame) {
+      this.lastPluckByLine.set(lineId, timestamp);
+    }
     return events;
   }
 
   /** Clear tracked fingertip velocity and per-line debounce history. */
   reset(): void {
-    this.prevTipByHand.clear();
+    this.prevTipByFinger.clear();
     this.lastPluckByLine.clear();
   }
 }

@@ -73,12 +73,16 @@ export const CONFIG = {
     previewDashPx: [8, 6] as readonly number[],
   },
   pluck: {
-    /** boolean flag (OPTIONAL): enable index-fingertip line plucking */
+    /** boolean flag (OPTIONAL): enable fingertip line plucking */
     pluckEnabled: true,
+    /** landmark indices: MediaPipe thumb, index, middle, ring, pinky tips */
+    fingertips: [4, 8, 12, 16, 20] as readonly number[],
     /** normalized [0, 1]: maximum fingertip-to-line distance to trigger a pluck */
     hitThresholdNorm: 0.025,
     /** normalized units / second: minimum fingertip speed required to pluck */
     minSpeedNormPerSec: 0.35,
+    /** normalized units / second: reference fingertip speed mapping to normalized speed 1.0 */
+    maxSpeedNormPerSec: 3.0,
     /** milliseconds: minimum debounce interval between consecutive plucks on the same line */
     debounceMs: 250,
   },
