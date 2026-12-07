@@ -20,6 +20,8 @@ export interface AudioController {
   readonly syncCameraMic: (stream: MediaStream | null) => Promise<boolean>;
   readonly syncFileAudio: (video: HTMLVideoElement) => void;
   readonly detachInputAudio: () => void;
+  readonly acquireRecordingAudio: () => Promise<MediaStream | null>;
+  readonly releaseRecordingAudio: () => void;
   readonly stepAudioFrame: (
     hands: readonly TrackedHand[],
     lines: readonly Line[],
@@ -30,7 +32,10 @@ export interface AudioController {
 }
 
 /** Coordinate Web Audio SFX, mic/file RMS analysis, and optional speech commands. */
-export function useAudioController(onStopSource: () => void): AudioController {
+export function useAudioController(
+  onStopSource: () => void,
+  onToggleRecord?: () => void,
+): AudioController {
   const engineRef = useRef<AudioEngine | null>(null);
   const sfxRef = useRef<SoundEffects | null>(null);
   const analyserRef = useRef<MicAnalyser | null>(null);
@@ -103,6 +108,8 @@ export function useAudioController(onStopSource: () => void): AudioController {
           useSceneStore.getState().undo();
         } else if (cmd === 'stop') {
           onStopSource();
+        } else {
+          onToggleRecord?.();
         }
       },
       () => {
@@ -112,7 +119,7 @@ export function useAudioController(onStopSource: () => void): AudioController {
     if (!started) {
       useAudioStore.getState().setVoiceCommandsEnabled(false);
     }
-  }, [onStopSource, voiceCommandsEnabled]);
+  }, [onStopSource, onToggleRecord, voiceCommandsEnabled]);
 
   const detachInputAudio = useCallback((): void => {
     analyserRef.current?.detach();
@@ -201,6 +208,18 @@ export function useAudioController(onStopSource: () => void): AudioController {
     [],
   );
 
+  const acquireRecordingAudio = useCallback(async (): Promise<MediaStream | null> => {
+    await unlockAudio();
+    const { engine, mic } = ensureNodes();
+    const micStream =
+      useAudioStore.getState().micReactiveEnabled && mic.isActive() ? mic.getStream() : null;
+    return engine.acquireRecordingAudioStream(micStream);
+  }, [ensureNodes, unlockAudio]);
+
+  const releaseRecordingAudio = useCallback((): void => {
+    engineRef.current?.releaseRecordingMicSource();
+  }, []);
+
   useEffect(() => {
     return () => {
       speechRef.current?.stop();
@@ -211,5 +230,13 @@ export function useAudioController(onStopSource: () => void): AudioController {
     };
   }, []);
 
-  return { unlockAudio, syncCameraMic, syncFileAudio, detachInputAudio, stepAudioFrame };
+  return {
+    unlockAudio,
+    syncCameraMic,
+    syncFileAudio,
+    detachInputAudio,
+    acquireRecordingAudio,
+    releaseRecordingAudio,
+    stepAudioFrame,
+  };
 }

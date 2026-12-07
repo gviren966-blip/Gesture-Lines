@@ -1,4 +1,6 @@
 import { useState, type FormEvent, type ReactElement } from 'react';
+import { RecordingsPanel } from '@/ui/components/RecordingsPanel';
+import { useRecordingStore } from '@/ui/hooks/useRecordingStore';
 import { useSessionStore } from '@/ui/hooks/useSessionStore';
 
 /** Collapsible right drawer (or mobile bottom sheet) managing Sessions and Recordings tabs. */
@@ -10,6 +12,7 @@ export function SessionsPanel(): ReactElement {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const sessions = useSessionStore((s) => s.sessions);
+  const recordingCount = useRecordingStore((s) => s.recordings.length);
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const loadingSessions = useSessionStore((s) => s.loadingSessions);
   const createSession = useSessionStore((s) => s.createSession);
@@ -50,7 +53,7 @@ export function SessionsPanel(): ReactElement {
             setTab('recordings');
           }}
         >
-          Recordings
+          Recordings ({recordingCount})
         </button>
       </div>
 
@@ -194,9 +197,7 @@ export function SessionsPanel(): ReactElement {
           </div>
         </>
       ) : (
-        <p className="gl-muted">
-          Recording capture, upload progress, playback, and transcripts arrive in Part (b).
-        </p>
+        <RecordingsPanel />
       )}
     </aside>
   );

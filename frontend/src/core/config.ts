@@ -268,6 +268,33 @@ export const CONFIG = {
     /** milliseconds: auto-dismiss duration for error/status toast notifications */
     toastDurationMs: 4200,
   },
+  recording: {
+    /** fps: frame rate passed to `canvas.captureStream` */
+    captureFps: 30,
+    /** milliseconds: MediaRecorder chunk emission interval */
+    timesliceMs: 500,
+    /** milliseconds: UI recording timer refresh interval */
+    timerTickMs: 250,
+    /** pixels: maximum offscreen composite canvas width */
+    maxCompositeWidth: 1280,
+    /** pixels: maximum offscreen composite canvas height */
+    maxCompositeHeight: 720,
+    /** milliseconds: interval between transcription status polls */
+    transcriptPollMs: 2000,
+    /** count: maximum transcription status polls before stopping */
+    transcriptPollMaxAttempts: 60,
+    /** bytes / MiB: multiplier converting megabytes into bytes */
+    bytesPerMib: 1048576,
+    /** MIME types: ordered MediaRecorder codec preference list */
+    mimeCandidates: [
+      'video/webm;codecs=vp9,opus',
+      'video/webm;codecs=vp8,opus',
+      'video/webm;codecs=vp9',
+      'video/webm;codecs=vp8',
+      'video/webm',
+      'video/mp4',
+    ] as readonly string[],
+  },
   ui: {
     /** boolean: show hand skeleton overlay by default */
     showSkeletonDefault: true,

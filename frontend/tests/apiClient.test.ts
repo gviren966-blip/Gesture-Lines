@@ -116,4 +116,45 @@ describe('API client', () => {
     const rangeRes = await fetchRecordingFile('r1', 'bytes=0-4');
     expect(rangeRes.status).toBe(206);
   });
+
+  it('reports XHR upload progress when onProgress is supplied', async () => {
+    class MockXhr {
+      status = 201;
+      statusText = 'Created';
+      responseText = JSON.stringify({
+        id: 'r-xhr',
+        session_id: null,
+        filename: 'r-xhr.webm',
+        mime: 'video/webm',
+        size_bytes: 5,
+        duration_s: 1.5,
+        created_at: '2026-12-07T00:00:00Z',
+        transcript_text: null,
+        transcript_status: 'none',
+      });
+      upload: { onprogress: ((ev: ProgressEvent) => void) | null } = { onprogress: null };
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      open(): void {}
+      send(): void {
+        this.upload.onprogress?.({
+          lengthComputable: true,
+          loaded: 5,
+          total: 10,
+        } as ProgressEvent);
+        this.onload?.();
+      }
+    }
+
+    vi.stubGlobal('XMLHttpRequest', MockXhr);
+    const seen: number[] = [];
+    const uploaded = await uploadRecording(new Blob(['hello'], { type: 'video/webm' }), {
+      onProgress: (p) => {
+        seen.push(p);
+      },
+    });
+    expect(uploaded.id).toBe('r-xhr');
+    expect(seen).toEqual([0.5, 1]);
+    vi.unstubAllGlobals();
+  });
 });

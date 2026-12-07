@@ -12,6 +12,7 @@ import { observeCanvasSize, type CanvasSize } from '@/render/skeletonLayer';
 import { useSceneStore } from '@/scene/sceneStore';
 import { ControlBar } from '@/ui/components/ControlBar';
 import { OnboardingCard } from '@/ui/components/OnboardingCard';
+import { RecordingPreviewCard } from '@/ui/components/RecordingPreviewCard';
 import { SessionsPanel } from '@/ui/components/SessionsPanel';
 import { StageStateOverlay } from '@/ui/components/StageStateOverlay';
 import { StatusBar } from '@/ui/components/StatusBar';
@@ -20,6 +21,7 @@ import { useAudioController } from '@/ui/hooks/useAudioController';
 import { useAudioStore } from '@/ui/hooks/useAudioStore';
 import { useAutosave } from '@/ui/hooks/useAutosave';
 import { useInputPipeline } from '@/ui/hooks/useInputPipeline';
+import { useRecordingController } from '@/ui/hooks/useRecordingController';
 import { useSceneLoop } from '@/ui/hooks/useSceneLoop';
 import { useSessionStore } from '@/ui/hooks/useSessionStore';
 import { useSettingsStore } from '@/ui/hooks/useSettingsStore';
@@ -35,6 +37,7 @@ export function VideoStage(): ReactElement {
   const quickFileRef = useRef<HTMLInputElement | null>(null);
   const canvasSizeRef = useRef<CanvasSize>({ width: 1, height: 1 });
   const stopRef = useRef<() => void>(() => {});
+  const recordToggleRef = useRef<() => void>(() => {});
 
   const [aspectRatio, setAspectRatio] = useState<number>(DEFAULT_ASPECT_RATIO);
   const [drawerOpen, setDrawerOpen] = useState<boolean>(true);
@@ -48,8 +51,13 @@ export function VideoStage(): ReactElement {
     useCallback(() => {
       stopRef.current();
     }, []),
+    useCallback(() => {
+      recordToggleRef.current();
+    }, []),
   );
   const pipeline = useInputPipeline(videoRef, canvasSizeRef, audio, stopRef);
+  const recording = useRecordingController(videoRef, canvasRef, audio);
+  recordToggleRef.current = recording.toggleRecording;
   useSceneLoop(canvasRef, canvasSizeRef, audio);
   useAutosave();
 
@@ -143,10 +151,13 @@ export function VideoStage(): ReactElement {
             onClear={() => {
               useSceneStore.getState().clear();
             }}
+            onToggleRecord={recording.toggleRecording}
             onSaveSession={() => {
               void useSessionStore.getState().saveCurrentLines(false);
             }}
           />
+
+          <RecordingPreviewCard />
         </main>
 
         {drawerOpen && <SessionsPanel />}

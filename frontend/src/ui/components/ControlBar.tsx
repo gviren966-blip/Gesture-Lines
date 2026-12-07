@@ -1,6 +1,9 @@
 import { useRef, useState, type ChangeEvent, type ReactElement } from 'react';
+import { CONFIG } from '@/core/config';
+import { formatDurationSeconds } from '@/ui/utils/format';
 import { SettingsPopover } from '@/ui/components/SettingsPopover';
 import { useAudioStore } from '@/ui/hooks/useAudioStore';
+import { useRecordingStore } from '@/ui/hooks/useRecordingStore';
 import { useSessionStore } from '@/ui/hooks/useSessionStore';
 import { useTrackingStore } from '@/ui/hooks/useTrackingStore';
 
@@ -13,6 +16,7 @@ export interface ControlBarProps {
   readonly onToggleSfx: (next: boolean) => void;
   readonly onUndo: () => void;
   readonly onClear: () => void;
+  readonly onToggleRecord: () => void;
   readonly onSaveSession: () => void;
 }
 
@@ -27,6 +31,7 @@ export function ControlBar({
   onToggleSfx,
   onUndo,
   onClear,
+  onToggleRecord,
   onSaveSession,
 }: ControlBarProps): ReactElement {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -39,6 +44,8 @@ export function ControlBar({
   const fileAudioMuted = useAudioStore((s) => s.fileAudioMuted);
   const micLevel = useAudioStore((s) => s.micLevel);
   const saveStatus = useSessionStore((s) => s.saveStatus);
+  const isRecording = useRecordingStore((s) => s.isRecording);
+  const recordingElapsedMs = useRecordingStore((s) => s.recordingElapsedMs);
 
   const isLoading = trackingStatus === 'loading';
   const cameraRunning = inputKind === 'camera';
@@ -158,12 +165,15 @@ export function ControlBar({
 
       <button
         type="button"
-        className="gl-btn"
-        disabled
-        aria-label="Record clip"
-        title="Record stage video + mixed audio (enabled in Stage 7b)"
+        className={`gl-btn ${isRecording ? 'gl-btn-danger' : ''}`}
+        onClick={onToggleRecord}
+        aria-label={isRecording ? 'Stop recording' : 'Record clip'}
+        title={isRecording ? 'Stop recording' : 'Record stage video and mixed audio'}
       >
-        Record
+        {isRecording && <span className="gl-rec-dot" />}
+        {isRecording
+          ? `Stop ${formatDurationSeconds(recordingElapsedMs / CONFIG.smoothing.msPerSecond)}`
+          : 'Record'}
       </button>
 
       <button

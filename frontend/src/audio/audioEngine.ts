@@ -30,6 +30,8 @@ export class AudioEngine {
   private wetGain: GainNode | null = null;
   private compressor: DynamicsCompressorNode | null = null;
   private convolver: ConvolverNode | null = null;
+  private recordDest: MediaStreamAudioDestinationNode | null = null;
+  private recordMicSource: MediaStreamAudioSourceNode | null = null;
   private volume: number = CONFIG.audio.masterGain;
   private reverbMix: number = CONFIG.audio.reverbMix;
 
@@ -99,11 +101,40 @@ export class AudioEngine {
     }
   }
 
+  /**
+   * Tap the master bus AFTER reverb and limiter, optionally mixing a live mic stream
+   * into the same MediaStreamAudioDestinationNode without routing mic to speakers.
+   */
+  acquireRecordingAudioStream(micStream: MediaStream | null = null): MediaStream | null {
+    const ctx = this.ctx;
+    if (!ctx || !this.masterGain) {
+      return null;
+    }
+    if (!this.recordDest && typeof ctx.createMediaStreamDestination === 'function') {
+      this.recordDest = ctx.createMediaStreamDestination();
+      this.masterGain.connect(this.recordDest);
+    }
+    this.releaseRecordingMicSource();
+    if (this.recordDest && micStream && micStream.getAudioTracks().length > 0) {
+      this.recordMicSource = ctx.createMediaStreamSource(micStream);
+      this.recordMicSource.connect(this.recordDest);
+    }
+    return this.recordDest?.stream ?? null;
+  }
+
+  /** Disconnect any temporary live-mic tap attached to the recording destination. */
+  releaseRecordingMicSource(): void {
+    this.recordMicSource?.disconnect();
+    this.recordMicSource = null;
+  }
+
   /** Disconnect all audio nodes and close the shared `AudioContext`. */
   dispose(): void {
     if (!this.ctx) {
       return;
     }
+    this.releaseRecordingMicSource();
+    this.recordDest?.disconnect();
     this.dryBus?.disconnect();
     this.wetGain?.disconnect();
     this.convolver?.disconnect();
@@ -117,6 +148,7 @@ export class AudioEngine {
     this.wetGain = null;
     this.compressor = null;
     this.convolver = null;
+    this.recordDest = null;
   }
 
   private initGraph(ctx: AudioContext): void {

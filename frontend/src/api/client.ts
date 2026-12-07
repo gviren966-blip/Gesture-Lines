@@ -18,6 +18,7 @@ export interface UploadRecordingOptions {
   readonly sessionId?: string;
   readonly durationS?: number;
   readonly filename?: string;
+  readonly onProgress?: (progress01: number) => void;
 }
 
 /** Typed error raised when an API request fails with a `{detail, code}` payload or HTTP error. */
@@ -50,24 +51,26 @@ function isErrorResponse(value: unknown): value is ErrorResponse {
   );
 }
 
+function parseErrorPayload(rawText: string, status: number, fallbackText: string): ApiError {
+  if (rawText) {
+    try {
+      const parsed = JSON.parse(rawText) as unknown;
+      if (isErrorResponse(parsed)) {
+        return new ApiError(status, parsed.code, parsed.detail);
+      }
+    } catch {
+      // Fall back to raw text when response body is not JSON.
+    }
+  }
+  return new ApiError(status, 'http_error', rawText || fallbackText);
+}
+
 async function throwIfNotOk(response: Response): Promise<void> {
   if (response.ok) {
     return;
   }
   const rawText = await response.text();
-  if (rawText) {
-    try {
-      const parsed = JSON.parse(rawText) as unknown;
-      if (isErrorResponse(parsed)) {
-        throw new ApiError(response.status, parsed.code, parsed.detail);
-      }
-    } catch (err) {
-      if (err instanceof ApiError) {
-        throw err;
-      }
-    }
-  }
-  throw new ApiError(response.status, 'http_error', rawText || response.statusText);
+  throw parseErrorPayload(rawText, response.status, response.statusText);
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -147,7 +150,36 @@ export function replaceSessionLines(
   );
 }
 
-/** Upload a recording blob via multipart form data (`POST /api/recordings`). */
+function uploadWithProgress(
+  url: string,
+  form: FormData,
+  onProgress: (progress01: number) => void,
+): Promise<RecordingRead> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url);
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && ev.total > 0) {
+        onProgress(Math.max(0, Math.min(1, ev.loaded / ev.total)));
+      }
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        onProgress(1);
+        const parsed: unknown = JSON.parse(xhr.responseText);
+        resolve(parsed as RecordingRead);
+      } else {
+        reject(parseErrorPayload(xhr.responseText, xhr.status, xhr.statusText));
+      }
+    };
+    xhr.onerror = () => {
+      reject(new ApiError(0, 'network_error', 'Network error while uploading recording.'));
+    };
+    xhr.send(form);
+  });
+}
+
+/** Upload a recording blob via multipart form data (`POST /api/recordings`), with optional XHR progress. */
 export function uploadRecording(
   file: Blob,
   options: UploadRecordingOptions = {},
@@ -159,6 +191,9 @@ export function uploadRecording(
   }
   if (options.durationS !== undefined) {
     form.append('duration_s', String(options.durationS));
+  }
+  if (options.onProgress) {
+    return uploadWithProgress(buildUrl('/recordings'), form, options.onProgress);
   }
   return requestJson<RecordingRead>('/recordings', { method: 'POST', body: form });
 }
