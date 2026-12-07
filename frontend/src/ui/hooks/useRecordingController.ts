@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, type RefObject } from 'react';
 import { CONFIG } from '@/core/config';
-import { StageRecorder } from '@/recording/recorder';
+import { isStageRecordingSupported, StageRecorder } from '@/recording/recorder';
 import type { AudioController } from '@/ui/hooks/useAudioController';
 import { useRecordingStore } from '@/ui/hooks/useRecordingStore';
 import { useSessionStore } from '@/ui/hooks/useSessionStore';
@@ -19,12 +19,12 @@ export function useRecordingController(
   audio: AudioController,
 ): RecordingController {
   const recorderRef = useRef<StageRecorder | null>(null);
-  const timerRef = useRef<number | null>(null);
+  const timerRef = useRef<ReturnType<typeof globalThis.setInterval> | null>(null);
   const startedAtRef = useRef<number>(0);
 
   const clearTimer = useCallback((): void => {
     if (timerRef.current !== null) {
-      window.clearInterval(timerRef.current);
+      globalThis.clearInterval(timerRef.current);
       timerRef.current = null;
     }
   }, []);
@@ -57,6 +57,12 @@ export function useRecordingController(
       return;
     }
 
+    if (!isStageRecordingSupported()) {
+      useSessionStore
+        .getState()
+        .pushToast('error', 'Recording is unavailable because this browser lacks MediaRecorder.');
+      return;
+    }
     recorderRef.current ??= new StageRecorder();
     try {
       const audioStream = await audio.acquireRecordingAudio();
@@ -74,7 +80,7 @@ export function useRecordingController(
       startedAtRef.current = performance.now();
       useRecordingStore.getState().setRecordingState(true, 0);
       clearTimer();
-      timerRef.current = window.setInterval(() => {
+      timerRef.current = globalThis.setInterval(() => {
         useRecordingStore
           .getState()
           .setRecordingElapsedMs(Math.max(0, performance.now() - startedAtRef.current));
@@ -102,6 +108,7 @@ export function useRecordingController(
       recorderRef.current?.cleanup();
       audio.releaseRecordingAudio();
       useRecordingStore.getState().stopPolling();
+      useRecordingStore.getState().clearPreviewClip();
     };
   }, [audio, clearTimer]);
 

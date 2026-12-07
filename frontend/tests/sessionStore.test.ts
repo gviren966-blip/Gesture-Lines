@@ -94,4 +94,20 @@ describe('useSessionStore optimistic persistence', () => {
     expect(replaceSpy).toHaveBeenCalledTimes(1);
     expect(useSessionStore.getState().lastSavedSig).toBe(sigBefore);
   });
+
+  it('marks backendOffline without startup toast on network failure and recovers online', async () => {
+    useSessionStore.setState({ backendOffline: false, toasts: [] });
+    vi.spyOn(apiClient, 'listSessions').mockRejectedValue(new TypeError('Failed to fetch'));
+
+    await useSessionStore.getState().loadSessions();
+    expect(useSessionStore.getState().backendOffline).toBe(true);
+    expect(useSessionStore.getState().toasts).toHaveLength(0);
+
+    vi.spyOn(apiClient, 'getCapabilities').mockResolvedValue({
+      transcription: false,
+      maxUploadMb: 50,
+    });
+    await useSessionStore.getState().fetchCapabilities();
+    expect(useSessionStore.getState().backendOffline).toBe(false);
+  });
 });

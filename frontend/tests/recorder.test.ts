@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
-import { recordingExtensionForMime, selectSupportedRecordingMime } from '@/recording/recorder';
+import {
+  isStageRecordingSupported,
+  recordingExtensionForMime,
+  selectSupportedRecordingMime,
+} from '@/recording/recorder';
 
 describe('recorder utilities', () => {
   it('picks the highest-priority supported MIME type (vp9/opus -> vp8 -> mp4)', () => {
@@ -13,8 +17,16 @@ describe('recorder utilities', () => {
     expect(selectSupportedRecordingMime(none)).toBe('');
   });
 
-  it('derives file extension from recording MIME type', () => {
+  it('derives file extension and detects MediaRecorder + captureStream support', () => {
     expect(recordingExtensionForMime('video/mp4')).toBe('mp4');
     expect(recordingExtensionForMime('video/webm;codecs=vp9,opus')).toBe('webm');
+    expect(isStageRecordingSupported()).toBe(false);
+
+    vi.stubGlobal('MediaRecorder', function FakeMediaRecorder(): void {});
+    vi.stubGlobal('HTMLCanvasElement', {
+      prototype: { captureStream: () => ({}) as MediaStream },
+    });
+    expect(isStageRecordingSupported()).toBe(true);
+    vi.unstubAllGlobals();
   });
 });

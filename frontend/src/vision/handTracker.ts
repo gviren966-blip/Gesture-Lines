@@ -31,8 +31,20 @@ function extractRawDetections(result: HandLandmarkerResult): RawHandDetection[] 
   });
 }
 
-async function createHandLandmarker(): Promise<HandLandmarker> {
-  const vision = await FilesetResolver.forVisionTasks(CONFIG.tracking.wasmBaseUrl);
+/**
+ * Lazy-create a MediaPipe `HandLandmarker` in VIDEO mode using the GPU delegate
+ * with automatic CPU fallback when WebGL/GPU initialization fails.
+ */
+export async function createHandLandmarker(
+  deps: {
+    readonly forVisionTasks?: typeof FilesetResolver.forVisionTasks;
+    readonly createFromOptions?: typeof HandLandmarker.createFromOptions;
+  } = {},
+): Promise<HandLandmarker> {
+  const resolveVision = deps.forVisionTasks ?? FilesetResolver.forVisionTasks.bind(FilesetResolver);
+  const createLandmarker =
+    deps.createFromOptions ?? HandLandmarker.createFromOptions.bind(HandLandmarker);
+  const vision = await resolveVision(CONFIG.tracking.wasmBaseUrl);
   const common = {
     runningMode: 'VIDEO' as const,
     numHands: CONFIG.tracking.maxHands,
@@ -41,12 +53,12 @@ async function createHandLandmarker(): Promise<HandLandmarker> {
     minTrackingConfidence: CONFIG.tracking.minTrackingConfidence,
   };
   try {
-    return await HandLandmarker.createFromOptions(vision, {
+    return await createLandmarker(vision, {
       ...common,
       baseOptions: { modelAssetPath: CONFIG.tracking.modelUrl, delegate: 'GPU' },
     });
   } catch {
-    return await HandLandmarker.createFromOptions(vision, {
+    return await createLandmarker(vision, {
       ...common,
       baseOptions: { modelAssetPath: CONFIG.tracking.modelUrl, delegate: 'CPU' },
     });
@@ -59,6 +71,7 @@ async function createHandLandmarker(): Promise<HandLandmarker> {
  * delegates once-per-frame raw->mirrored conversion to `HandPostProcessor`.
  */
 export class HandTracker {
+  private readonly loader: () => Promise<HandLandmarker>;
   private landmarker: HandLandmarker | null = null;
   private loadPromise: Promise<HandLandmarker> | null = null;
   private readonly postProcessor = new HandPostProcessor();
@@ -66,12 +79,17 @@ export class HandTracker {
   private vfcHandle: number | null = null;
   private rafHandle: number | null = null;
   private activeVideo: HTMLVideoElement | null = null;
+  private visibilityHandler: (() => void) | null = null;
   private lastVideoTime = -1;
   private lastPresentedFrames = -1;
   private lastDetectMs = 0;
   private fpsWindowStartMs = 0;
   private fpsFrameCount = 0;
   private currentFps = 0;
+
+  constructor(loader: () => Promise<HandLandmarker> = () => createHandLandmarker()) {
+    this.loader = loader;
+  }
 
   /** Lazy-load WASM and HandLandmarker model (GPU delegate with CPU fallback). */
   async load(): Promise<void> {
@@ -99,20 +117,18 @@ export class HandTracker {
     this.fpsWindowStartMs = performance.now();
     this.fpsFrameCount = 0;
     this.currentFps = 0;
+    this.attachVisibilityListener(model, onFrame);
     this.scheduleNext(model, onFrame);
   }
 
   /** Stop the detection loop and reset per-hand filter state. */
   stop(): void {
     this.running = false;
-    if (this.activeVideo && this.vfcHandle !== null) {
-      this.activeVideo.cancelVideoFrameCallback(this.vfcHandle);
+    if (this.visibilityHandler && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.visibilityHandler);
     }
-    if (this.rafHandle !== null) {
-      cancelAnimationFrame(this.rafHandle);
-    }
-    this.vfcHandle = null;
-    this.rafHandle = null;
+    this.visibilityHandler = null;
+    this.cancelScheduledFrame();
     this.activeVideo = null;
     this.lastVideoTime = -1;
     this.lastPresentedFrames = -1;
@@ -127,9 +143,48 @@ export class HandTracker {
     this.loadPromise = null;
   }
 
+  private cancelScheduledFrame(): void {
+    if (this.activeVideo && this.vfcHandle !== null) {
+      this.activeVideo.cancelVideoFrameCallback(this.vfcHandle);
+    }
+    if (this.rafHandle !== null) {
+      cancelAnimationFrame(this.rafHandle);
+    }
+    this.vfcHandle = null;
+    this.rafHandle = null;
+  }
+
+  private attachVisibilityListener(
+    model: HandLandmarker,
+    onFrame: (frame: HandFrameResult) => void,
+  ): void {
+    if (typeof document === 'undefined') {
+      return;
+    }
+    const handler = (): void => {
+      if (!this.running) {
+        return;
+      }
+      if (document.visibilityState === 'hidden') {
+        this.cancelScheduledFrame();
+        this.postProcessor.reset();
+      } else {
+        this.fpsWindowStartMs = performance.now();
+        this.fpsFrameCount = 0;
+        this.scheduleNext(model, onFrame);
+      }
+    };
+    this.visibilityHandler = handler;
+    document.addEventListener('visibilitychange', handler);
+  }
+
   private scheduleNext(model: HandLandmarker, onFrame: (frame: HandFrameResult) => void): void {
     const video = this.activeVideo;
-    if (!this.running || !video) {
+    if (
+      !this.running ||
+      !video ||
+      (typeof document !== 'undefined' && document.visibilityState === 'hidden')
+    ) {
       return;
     }
     const tick = (presentedFrames?: number): void => {
@@ -203,7 +258,7 @@ export class HandTracker {
     if (this.loadPromise) {
       return this.loadPromise;
     }
-    this.loadPromise = createHandLandmarker().then(
+    this.loadPromise = this.loader().then(
       (instance) => {
         this.landmarker = instance;
         return instance;

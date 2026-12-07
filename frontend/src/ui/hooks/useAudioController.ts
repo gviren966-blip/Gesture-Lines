@@ -221,7 +221,17 @@ export function useAudioController(
   }, []);
 
   useEffect(() => {
+    const onVisibilityChange = (): void => {
+      if (document.visibilityState === 'hidden') {
+        sfxRef.current?.stopAllVoices();
+        void engineRef.current?.suspendForHidden();
+      } else {
+        void engineRef.current?.resumeFromVisible();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       speechRef.current?.stop();
       micRef.current?.stop();
       analyserRef.current?.dispose();

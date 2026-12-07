@@ -1,0 +1,24 @@
+services:
+  backend:
+    build:
+      context: ./backend
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: sqlite:////app/data/gesture_lines.db
+      STORAGE_DIR: /app/data/recordings
+      ENABLE_TRANSCRIPTION: "false"
+      CORS_ORIGINS: '["http://localhost:8080","http://localhost:5173"]'
+    volumes:
+      - gesture_lines_data:/app/data
+
+  frontend:
+    build:
+      context: ./frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      - backend
+
+volumes:
+  gesture_lines_data:

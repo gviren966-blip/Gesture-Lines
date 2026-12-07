@@ -18,6 +18,15 @@ export interface StageRecorderStartOptions {
 
 const COMPOSITE_BG = '#090c12';
 
+/** Feature-detect whether MediaRecorder + canvas.captureStream are available in this browser. */
+export function isStageRecordingSupported(): boolean {
+  return (
+    typeof MediaRecorder !== 'undefined' &&
+    typeof HTMLCanvasElement !== 'undefined' &&
+    typeof HTMLCanvasElement.prototype.captureStream === 'function'
+  );
+}
+
 /** Feature-detect the best supported `MediaRecorder` MIME type in priority order. */
 export function selectSupportedRecordingMime(isTypeSupported?: (mime: string) => boolean): string {
   const checker =

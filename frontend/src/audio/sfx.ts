@@ -39,6 +39,8 @@ export class SoundEffects {
   private stretchGain: GainNode | null = null;
   private droneOscRoot: OscillatorNode | null = null;
   private droneOscOct: OscillatorNode | null = null;
+  private droneOctMix: GainNode | null = null;
+  private droneLp: BiquadFilterNode | null = null;
   private droneGain: GainNode | null = null;
   private maxDroneGain: number = CONFIG.audio.droneGain;
   private lastSparkSweepMs = -Infinity;
@@ -47,12 +49,12 @@ export class SoundEffects {
     this.engine = engine;
   }
 
-  /** Enable or disable synthesized SFX output cleanly without clicks. */
+  /** Enable or disable synthesized SFX output, immediately stopping active voices, drone, and reverb when disabled. */
   setEnabled(enabled: boolean): void {
     this.enabled = enabled;
+    (this.engine as { setSfxMuted?: (m: boolean) => void }).setSfxMuted?.(!enabled);
     if (!enabled) {
-      this.stopStretchTone();
-      this.rampDroneTo(0);
+      this.stopAllVoices();
     }
   }
 
@@ -155,22 +157,34 @@ export class SoundEffects {
     triggerSparkSweep(ctx, bus, this.getNoiseBuffer(ctx));
   }
 
-  /** Stop sustained oscillators cleanly on teardown. */
-  dispose(): void {
+  /** Stop and disconnect all active pluck voices, stretch tone, and continuous drone nodes. */
+  stopAllVoices(): void {
     const ctx = this.engine.getContext();
     const now = ctx ? ctx.currentTime : 0;
     for (const voice of this.voices) {
       voice.steal(now);
+      voice.disposeNow?.();
     }
     this.voices = [];
-    this.stretchOsc?.stop();
-    this.droneOscRoot?.stop();
-    this.droneOscOct?.stop();
+    this.stopAndReleaseOsc(this.stretchOsc);
+    this.stopAndReleaseOsc(this.droneOscRoot);
+    this.stopAndReleaseOsc(this.droneOscOct);
+    (this.stretchGain as { disconnect?: () => void } | null)?.disconnect?.();
+    (this.droneOctMix as { disconnect?: () => void } | null)?.disconnect?.();
+    (this.droneLp as { disconnect?: () => void } | null)?.disconnect?.();
+    (this.droneGain as { disconnect?: () => void } | null)?.disconnect?.();
     this.stretchOsc = null;
     this.stretchGain = null;
     this.droneOscRoot = null;
     this.droneOscOct = null;
+    this.droneOctMix = null;
+    this.droneLp = null;
     this.droneGain = null;
+  }
+
+  /** Stop sustained oscillators cleanly on teardown. */
+  dispose(): void {
+    this.stopAllVoices();
   }
 
   private activeBus(): AudioNode | null {
@@ -209,7 +223,21 @@ export class SoundEffects {
 
     this.droneOscRoot = root;
     this.droneOscOct = oct;
+    this.droneOctMix = octMix;
+    this.droneLp = lp;
     this.droneGain = gain;
+  }
+
+  private stopAndReleaseOsc(osc: OscillatorNode | null): void {
+    if (!osc) {
+      return;
+    }
+    try {
+      osc.stop();
+    } catch {
+      // Ignore already-stopped oscillators.
+    }
+    (osc as unknown as { disconnect?: () => void }).disconnect?.();
   }
 
   private rampDroneTo(target: number): void {

@@ -10,10 +10,11 @@ const COMMIT_END_HZ = 140;
 const SPARK_START_HZ = 260;
 const SPARK_END_HZ = 3400;
 
-/** Active synthesized voice handle supporting early voice stealing. */
+/** Active synthesized voice handle supporting early voice stealing and immediate teardown. */
 export interface ActiveVoice {
   readonly stopAt: number;
   readonly steal: (atTime: number) => void;
+  readonly disposeNow?: () => void;
 }
 
 function clampUnit(value: number): number {
@@ -167,9 +168,21 @@ export function triggerPluckVoice(
   return {
     stopAt,
     steal: (atTime: number) => {
+      const stopTime = Math.max(startTime, atTime) + VOICE_STEAL_FADE_S * 3;
       env.gain.cancelScheduledValues(atTime);
       env.gain.setTargetAtTime(GAIN_FLOOR, atTime, VOICE_STEAL_FADE_S);
-      osc.stop(atTime + VOICE_STEAL_FADE_S * 3);
+      osc.stop(stopTime);
+    },
+    disposeNow: () => {
+      try {
+        osc.stop();
+      } catch {
+        // Ignore oscillators already stopped or not yet started.
+      }
+      (osc as unknown as { disconnect?: () => void }).disconnect?.();
+      (filter as unknown as { disconnect?: () => void }).disconnect?.();
+      (env as unknown as { disconnect?: () => void }).disconnect?.();
+      (panner as unknown as { disconnect?: () => void }).disconnect?.();
     },
   };
 }

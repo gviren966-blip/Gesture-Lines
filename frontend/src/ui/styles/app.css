@@ -76,6 +76,11 @@ input:focus-visible {
   color: var(--accent-danger);
 }
 
+.gl-status-offline {
+  border-color: #8a7332;
+  color: #ffe28a;
+}
+
 .gl-fps-badge {
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;

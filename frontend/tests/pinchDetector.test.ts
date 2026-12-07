@@ -38,10 +38,14 @@ describe('pinchDetector', () => {
     expect(CONFIG.pinch.enterRatio).toBeLessThan(CONFIG.pinch.exitRatio);
   });
 
-  it('guards degenerate zero palm size without NaN', () => {
+  it('guards degenerate zero palm size and missing landmarks without NaN', () => {
     const lm = makeHandLandmarks(0, 0);
     const result = detectPinch(lm, true);
     expect(result.isPinching).toBe(false);
     expect(Number.isNaN(result.ratio)).toBe(false);
+
+    const empty = detectPinch([], false);
+    expect(empty.isPinching).toBe(false);
+    expect(empty.ratio).toBe(Number.POSITIVE_INFINITY);
   });
 });

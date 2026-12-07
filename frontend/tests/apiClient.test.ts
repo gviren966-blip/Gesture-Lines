@@ -157,4 +157,19 @@ describe('API client', () => {
     expect(seen).toEqual([0.5, 1]);
     vi.unstubAllGlobals();
   });
+
+  it('maps non-JSON HTTP error payloads into ApiError with http_error code', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response('Bad Gateway', { status: 502, statusText: 'Bad Gateway' }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await expect(getHealth()).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 502,
+      code: 'http_error',
+      detail: 'Bad Gateway',
+    });
+    vi.unstubAllGlobals();
+  });
 });

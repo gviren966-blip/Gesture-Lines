@@ -183,3 +183,39 @@ async def test_save_upload_stream_reads_bounded_chunks(tmp_path: Path) -> None:
     assert written == 10
     assert fake.read_sizes == [4, 4, 4, 4]
     assert dest.read_bytes() == b"abcdefghij"
+
+
+async def test_transcribe_marks_failed_when_worker_raises(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When mocked extraction fails, transcript_status updates cleanly to failed."""
+    enabled_app = build_test_app(tmp_path, enable_transcription=True)
+
+    def failing_extract(
+        input_path: Path,
+        wav_path: Path,
+        sample_rate_hz: int,
+        channels: int,
+    ) -> None:
+        raise RuntimeError("ffmpeg exited with code 1")
+
+    monkeypatch.setattr(transcription, "extract_wav_with_ffmpeg", failing_extract)
+
+    try:
+        transport = ASGITransport(app=enabled_app)
+        async with AsyncClient(transport=transport, base_url="http://test") as async_client:
+            upload = await async_client.post(
+                "/api/recordings",
+                files={"file": ("bad.webm", b"media-bytes", "video/webm")},
+            )
+            rec_id = upload.json()["id"]
+
+            queued = await async_client.post(f"/api/recordings/{rec_id}/transcribe")
+            assert queued.status_code == 202
+
+            fetched = await async_client.get(f"/api/recordings/{rec_id}")
+            assert fetched.status_code == 200
+            assert fetched.json()["transcript_status"] == "failed"
+    finally:
+        enabled_app.state.engine.dispose()

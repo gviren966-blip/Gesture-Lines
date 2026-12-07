@@ -11,6 +11,7 @@ export function useAutosave(): void {
   const lines = useSceneStore((s) => s.lines);
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const lastSavedSig = useSessionStore((s) => s.lastSavedSig);
+  const backendOffline = useSessionStore((s) => s.backendOffline);
 
   useEffect(() => {
     void useSessionStore.getState().fetchCapabilities();
@@ -18,7 +19,7 @@ export function useAutosave(): void {
   }, []);
 
   useEffect(() => {
-    if (!activeSessionId) {
+    if (!activeSessionId || backendOffline) {
       return;
     }
     const currentSig = linesGeometrySignature(lines);
@@ -31,7 +32,7 @@ export function useAutosave(): void {
     return () => {
       window.clearTimeout(timer);
     };
-  }, [activeSessionId, lastSavedSig, lines]);
+  }, [activeSessionId, backendOffline, lastSavedSig, lines]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {

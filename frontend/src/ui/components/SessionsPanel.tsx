@@ -15,6 +15,7 @@ export function SessionsPanel(): ReactElement {
   const recordingCount = useRecordingStore((s) => s.recordings.length);
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const loadingSessions = useSessionStore((s) => s.loadingSessions);
+  const backendOffline = useSessionStore((s) => s.backendOffline);
   const createSession = useSessionStore((s) => s.createSession);
   const openSession = useSessionStore((s) => s.openSession);
   const renameSession = useSessionStore((s) => s.renameSession);
@@ -70,13 +71,23 @@ export function SessionsPanel(): ReactElement {
                 setNewName(e.target.value);
               }}
             />
-            <button type="submit" className="gl-btn gl-btn-primary" aria-label="Create session">
+            <button
+              type="submit"
+              className="gl-btn gl-btn-primary"
+              disabled={backendOffline}
+              aria-label="Create session"
+            >
               Create
             </button>
           </form>
 
+          {backendOffline && (
+            <p className="gl-muted">
+              Offline: local drawing and recording download continue to work without the server.
+            </p>
+          )}
           {loadingSessions && <p className="gl-muted">Loading saved sessions…</p>}
-          {!loadingSessions && sessions.length === 0 && (
+          {!loadingSessions && !backendOffline && sessions.length === 0 && (
             <p className="gl-muted">
               No saved sessions yet. Draw lines and click Save session or create one above.
             </p>

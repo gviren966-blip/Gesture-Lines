@@ -35,6 +35,11 @@ export function linesGeometrySignature(lines: readonly Line[]): string {
     .join('|');
 }
 
+/** Return true when an error indicates the backend service is unreachable/offline. */
+export function isBackendOfflineError(err: unknown): boolean {
+  return !(err instanceof ApiError) || err.status === 0 || err.status >= 502;
+}
+
 function errorText(err: unknown, fallback: string): string {
   if (err instanceof ApiError) {
     return err.detail;
@@ -51,12 +56,14 @@ function makeToast(kind: 'info' | 'error', text: string): ToastMessage {
 /** Zustand store coordinating backend capabilities, sessions CRUD, autosave, and toasts. */
 export interface SessionStoreState {
   readonly capabilities: CapabilitiesResponse;
+  readonly backendOffline: boolean;
   readonly sessions: readonly SessionRead[];
   readonly activeSessionId: string | null;
   readonly loadingSessions: boolean;
   readonly saveStatus: SaveStatus;
   readonly lastSavedSig: string;
   readonly toasts: readonly ToastMessage[];
+  setBackendOffline: (offline: boolean) => void;
   pushToast: (kind: 'info' | 'error', text: string) => void;
   dismissToast: (id: string) => void;
   fetchCapabilities: () => Promise<void>;
@@ -70,12 +77,17 @@ export interface SessionStoreState {
 
 export const useSessionStore = create<SessionStoreState>((set, get) => ({
   capabilities: { transcription: false, maxUploadMb: 50 },
+  backendOffline: false,
   sessions: [],
   activeSessionId: null,
   loadingSessions: false,
   saveStatus: 'idle',
   lastSavedSig: '',
   toasts: [],
+
+  setBackendOffline: (offline) => {
+    set({ backendOffline: offline });
+  },
 
   pushToast: (kind, text) => {
     const toast = makeToast(kind, text);
@@ -89,9 +101,11 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
   fetchCapabilities: async () => {
     try {
       const capabilities = await getCapabilities();
-      set({ capabilities });
-    } catch {
-      // Keep safe defaults when backend is offline.
+      set({ capabilities, backendOffline: false });
+    } catch (err) {
+      if (isBackendOfflineError(err)) {
+        set({ backendOffline: true });
+      }
     }
   },
 
@@ -99,10 +113,13 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
     set({ loadingSessions: true });
     try {
       const sessions = await apiListSessions();
-      set({ sessions, loadingSessions: false });
+      set({ sessions, loadingSessions: false, backendOffline: false });
     } catch (err) {
-      set({ loadingSessions: false });
-      get().pushToast('error', errorText(err, 'Failed to load sessions from backend.'));
+      const offline = isBackendOfflineError(err);
+      set({ loadingSessions: false, backendOffline: offline || get().backendOffline });
+      if (!offline) {
+        get().pushToast('error', errorText(err, 'Failed to load sessions from backend.'));
+      }
     }
   },
 
@@ -123,10 +140,14 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         activeSessionId: created.id,
         lastSavedSig: sig,
         saveStatus: 'saved',
+        backendOffline: false,
       }));
       get().pushToast('info', `Created session "${created.name}".`);
       return created;
     } catch (err) {
+      if (isBackendOfflineError(err)) {
+        set({ backendOffline: true });
+      }
       get().pushToast('error', errorText(err, 'Could not create session.'));
       return null;
     }
@@ -193,13 +214,17 @@ export const useSessionStore = create<SessionStoreState>((set, get) => ({
         set((s) => ({ sessions: [created, ...s.sessions], activeSessionId: created.id }));
       }
       await replaceSessionLines(sessionId, useSceneStore.getState().toDTO());
-      set({ saveStatus: 'saved', lastSavedSig: targetSig });
+      set({ saveStatus: 'saved', lastSavedSig: targetSig, backendOffline: false });
       if (!silent) {
         get().pushToast('info', 'Session saved.');
       }
       return true;
     } catch (err) {
-      set({ saveStatus: prevStatus === 'saved' ? 'error' : prevStatus, lastSavedSig: prevSig });
+      set({
+        saveStatus: prevStatus === 'saved' ? 'error' : prevStatus,
+        lastSavedSig: prevSig,
+        backendOffline: isBackendOfflineError(err) ? true : get().backendOffline,
+      });
       get().pushToast('error', errorText(err, 'Failed to save session lines.'));
       return false;
     }

@@ -13,5 +13,10 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['tests/**/*.test.ts', 'tests/**/*.test.tsx'],
+    coverage: {
+      reporter: ['text'],
+      clean: false,
+      exclude: ['src/core/types.ts', 'src/api/types.generated.ts', '**/*.d.ts'],
+    },
   },
 });

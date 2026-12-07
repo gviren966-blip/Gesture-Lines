@@ -33,6 +33,10 @@ export function useSceneLoop(
     let renderFrames = 0;
 
     const frame = (nowMs: number): void => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        rafId = 0;
+        return;
+      }
       const dtSeconds = Math.max(0, (nowMs - lastTickMs) / CONFIG.smoothing.msPerSecond);
       lastTickMs = nowMs;
 
@@ -80,9 +84,29 @@ export function useSceneLoop(
       rafId = requestAnimationFrame(frame);
     };
 
-    rafId = requestAnimationFrame(frame);
+    const onVisibilityChange = (): void => {
+      if (document.visibilityState === 'hidden') {
+        if (rafId !== 0) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        return;
+      }
+      if (rafId === 0) {
+        lastTickMs = performance.now();
+        rafId = requestAnimationFrame(frame);
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    if (document.visibilityState !== 'hidden') {
+      rafId = requestAnimationFrame(frame);
+    }
     return () => {
-      cancelAnimationFrame(rafId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      if (rafId !== 0) {
+        cancelAnimationFrame(rafId);
+      }
       renderer.reset();
     };
   }, [audioController, canvasRef, canvasSizeRef]);

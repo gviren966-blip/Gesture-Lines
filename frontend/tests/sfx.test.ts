@@ -113,21 +113,29 @@ describe('sfx synthesis and pentatonic helpers', () => {
     expect(oscillators[2]?.stop).toHaveBeenCalledTimes(1);
   });
 
-  it('updates stretch tone via setTargetAtTime and respects setEnabled(false)', () => {
+  it('updates stretch tone via setTargetAtTime and stops all voices + drone + reverb on setEnabled(false)', () => {
     const { ctx, oscillators } = makeMockAudioContext();
+    const setSfxMuted = vi.fn();
     const engine = {
       isReady: () => true,
       getContext: () => ctx,
       getOutputBus: () => ({}) as AudioNode,
+      setSfxMuted,
     } as unknown as AudioEngine;
 
     const sfx = new SoundEffects(engine);
     sfx.updateStretchTone(0.5);
-    expect(oscillators).toHaveLength(1);
-    expect(oscillators[0]?.frequency.setTargetAtTime).toHaveBeenCalled();
+    sfx.updateDrone(1.5);
+    sfx.playPluck({ lengthNorm: 0.4, pan: 0, speed: 0.9, delayMs: 40 });
+    expect(oscillators).toHaveLength(4); // 1 stretch + 2 drone (root+oct) + 1 pluck
 
     sfx.setEnabled(false);
+    expect(setSfxMuted).toHaveBeenCalledWith(true);
+    for (const osc of oscillators) {
+      expect(osc.stop).toHaveBeenCalled();
+    }
+
     sfx.playCommitZap();
-    expect(oscillators).toHaveLength(1);
+    expect(oscillators).toHaveLength(4);
   });
 });

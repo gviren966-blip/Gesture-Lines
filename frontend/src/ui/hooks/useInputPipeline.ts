@@ -143,11 +143,18 @@ export function useInputPipeline(
     [audio],
   );
 
+  const audioRef = useRef(audio);
+  audioRef.current = audio;
+
   useEffect(() => {
     return () => {
       trackerRef.current?.dispose();
       unsubErrorRef.current?.();
+      unsubErrorRef.current = null;
       sourceRef.current?.stop();
+      sourceRef.current = null;
+      audioRef.current.detachInputAudio();
+      useSceneStore.getState().cancelLiveLine();
     };
   }, []);
 

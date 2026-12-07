@@ -1,5 +1,6 @@
 import { useRef, useState, type ChangeEvent, type ReactElement } from 'react';
 import { CONFIG } from '@/core/config';
+import { isStageRecordingSupported } from '@/recording/recorder';
 import { formatDurationSeconds } from '@/ui/utils/format';
 import { SettingsPopover } from '@/ui/components/SettingsPopover';
 import { useAudioStore } from '@/ui/hooks/useAudioStore';
@@ -44,8 +45,10 @@ export function ControlBar({
   const fileAudioMuted = useAudioStore((s) => s.fileAudioMuted);
   const micLevel = useAudioStore((s) => s.micLevel);
   const saveStatus = useSessionStore((s) => s.saveStatus);
+  const backendOffline = useSessionStore((s) => s.backendOffline);
   const isRecording = useRecordingStore((s) => s.isRecording);
   const recordingElapsedMs = useRecordingStore((s) => s.recordingElapsedMs);
+  const recordingSupported = isStageRecordingSupported();
 
   const isLoading = trackingStatus === 'loading';
   const cameraRunning = inputKind === 'camera';
@@ -163,26 +166,40 @@ export function ControlBar({
         Clear
       </button>
 
-      <button
-        type="button"
-        className={`gl-btn ${isRecording ? 'gl-btn-danger' : ''}`}
-        onClick={onToggleRecord}
-        aria-label={isRecording ? 'Stop recording' : 'Record clip'}
-        title={isRecording ? 'Stop recording' : 'Record stage video and mixed audio'}
-      >
-        {isRecording && <span className="gl-rec-dot" />}
-        {isRecording
-          ? `Stop ${formatDurationSeconds(recordingElapsedMs / CONFIG.smoothing.msPerSecond)}`
-          : 'Record'}
-      </button>
+      {recordingSupported ? (
+        <button
+          type="button"
+          className={`gl-btn ${isRecording ? 'gl-btn-danger' : ''}`}
+          onClick={onToggleRecord}
+          aria-label={isRecording ? 'Stop recording' : 'Record clip'}
+          title={isRecording ? 'Stop recording' : 'Record stage video and mixed audio'}
+        >
+          {isRecording && <span className="gl-rec-dot" />}
+          {isRecording
+            ? `Stop ${formatDurationSeconds(recordingElapsedMs / CONFIG.smoothing.msPerSecond)}`
+            : 'Record'}
+        </button>
+      ) : (
+        <span
+          className="gl-status-chip"
+          role="note"
+          title="Recording is unavailable because this browser lacks MediaRecorder or canvas.captureStream support."
+        >
+          Recording unsupported
+        </span>
+      )}
 
       <button
         type="button"
         className="gl-btn"
         onClick={onSaveSession}
-        disabled={saveStatus === 'saving'}
+        disabled={saveStatus === 'saving' || backendOffline}
         aria-label="Save session"
-        title="Save committed lines to backend session (Ctrl+S)"
+        title={
+          backendOffline
+            ? 'Backend offline: saving is disabled while local drawing continues (Ctrl+S)'
+            : 'Save committed lines to backend session (Ctrl+S)'
+        }
       >
         {saveStatus === 'saving' ? 'Saving…' : 'Save session'}
       </button>

@@ -10,7 +10,7 @@ import {
 } from '@/api/client';
 import { CONFIG } from '@/core/config';
 import { recordingExtensionForMime, type RecordedClip } from '@/recording/recorder';
-import { useSessionStore } from '@/ui/hooks/useSessionStore';
+import { isBackendOfflineError, useSessionStore } from '@/ui/hooks/useSessionStore';
 
 /** Recorded local preview clip plus object URL and safe download filename. */
 export interface PreviewClip {
@@ -67,11 +67,16 @@ export const useRecordingStore = create<RecordingStoreState>((set, get) => ({
     try {
       const recordings = await apiListRecordings();
       set({ recordings, loadingRecordings: false });
+      useSessionStore.getState().setBackendOffline(false);
     } catch (err) {
       set({ loadingRecordings: false });
-      useSessionStore
-        .getState()
-        .pushToast('error', errorText(err, 'Failed to load recordings from backend.'));
+      if (isBackendOfflineError(err)) {
+        useSessionStore.getState().setBackendOffline(true);
+      } else {
+        useSessionStore
+          .getState()
+          .pushToast('error', errorText(err, 'Failed to load recordings from backend.'));
+      }
     }
   },
 
@@ -138,6 +143,9 @@ export const useRecordingStore = create<RecordingStoreState>((set, get) => ({
       return created;
     } catch (err) {
       set({ isUploading: false, uploadProgress: null });
+      if (isBackendOfflineError(err)) {
+        useSessionStore.getState().setBackendOffline(true);
+      }
       pushToast('error', errorText(err, 'Upload failed.'));
       return null;
     }

@@ -28,12 +28,15 @@ export class AudioEngine {
   private masterGain: GainNode | null = null;
   private dryBus: GainNode | null = null;
   private wetGain: GainNode | null = null;
+  private sfxBus: GainNode | null = null;
   private compressor: DynamicsCompressorNode | null = null;
   private convolver: ConvolverNode | null = null;
   private recordDest: MediaStreamAudioDestinationNode | null = null;
   private recordMicSource: MediaStreamAudioSourceNode | null = null;
   private volume: number = CONFIG.audio.masterGain;
   private reverbMix: number = CONFIG.audio.reverbMix;
+  private sfxMuted = false;
+  private suspendedForHidden = false;
 
   /** Return true once the AudioContext has been initialized and resumed. */
   isReady(): boolean {
@@ -71,10 +74,47 @@ export class AudioEngine {
     if (!this.ctx) {
       this.initGraph(new AudioCtx());
     }
+    this.suspendedForHidden = false;
     if (this.ctx && this.ctx.state === 'suspended') {
       await this.ctx.resume();
     }
     return this.ctx;
+  }
+
+  /** Mute or unmute dry+wet SFX buses immediately (also stops ringing reverb tails). */
+  setSfxMuted(muted: boolean): void {
+    this.sfxMuted = muted;
+    if (this.ctx && this.sfxBus) {
+      const now = this.ctx.currentTime;
+      (this.sfxBus.gain as { cancelScheduledValues?: (t: number) => void }).cancelScheduledValues?.(
+        now,
+      );
+      this.sfxBus.gain.setTargetAtTime(
+        muted ? 0 : 1,
+        now,
+        muted ? 0.004 : CONFIG.audio.stretchSmoothSeconds,
+      );
+    }
+  }
+
+  /** Suspend audio output while the browser tab is hidden. */
+  async suspendForHidden(): Promise<void> {
+    if (!this.ctx || this.ctx.state !== 'running' || typeof this.ctx.suspend !== 'function') {
+      return;
+    }
+    this.suspendedForHidden = true;
+    await this.ctx.suspend();
+  }
+
+  /** Resume audio output when returning to a previously running visible tab. */
+  async resumeFromVisible(): Promise<void> {
+    if (!this.suspendedForHidden || !this.ctx || typeof this.ctx.resume !== 'function') {
+      return;
+    }
+    this.suspendedForHidden = false;
+    if (this.ctx.state === 'suspended') {
+      await this.ctx.resume();
+    }
   }
 
   /** Smoothly adjust master output gain in `[0, 1]`. */
@@ -138,6 +178,7 @@ export class AudioEngine {
     this.dryBus?.disconnect();
     this.wetGain?.disconnect();
     this.convolver?.disconnect();
+    this.sfxBus?.disconnect();
     this.compressor?.disconnect();
     this.masterGain?.disconnect();
     void this.ctx.close();
@@ -146,19 +187,23 @@ export class AudioEngine {
     this.masterGain = null;
     this.dryBus = null;
     this.wetGain = null;
+    this.sfxBus = null;
     this.compressor = null;
     this.convolver = null;
     this.recordDest = null;
+    this.suspendedForHidden = false;
   }
 
   private initGraph(ctx: AudioContext): void {
     const dryBus = ctx.createGain();
     const wetGain = ctx.createGain();
+    const sfxBus = ctx.createGain();
     const convolver = ctx.createConvolver();
     const compressor = ctx.createDynamicsCompressor();
     const masterGain = ctx.createGain();
 
     wetGain.gain.value = this.reverbMix;
+    sfxBus.gain.value = this.sfxMuted ? 0 : 1;
     convolver.buffer = buildImpulseResponse(ctx, CONFIG.audio.reverbSeconds);
 
     compressor.threshold.value = CONFIG.audio.compressorThresholdDb;
@@ -169,16 +214,18 @@ export class AudioEngine {
 
     masterGain.gain.value = this.volume;
 
-    dryBus.connect(compressor);
+    dryBus.connect(sfxBus);
     dryBus.connect(convolver);
     convolver.connect(wetGain);
-    wetGain.connect(compressor);
+    wetGain.connect(sfxBus);
+    sfxBus.connect(compressor);
     compressor.connect(masterGain);
     masterGain.connect(ctx.destination);
 
     this.ctx = ctx;
     this.dryBus = dryBus;
     this.wetGain = wetGain;
+    this.sfxBus = sfxBus;
     this.convolver = convolver;
     this.compressor = compressor;
     this.masterGain = masterGain;

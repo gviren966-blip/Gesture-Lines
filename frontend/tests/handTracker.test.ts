@@ -1,8 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { FilesetResolver, HandLandmarker } from '@mediapipe/tasks-vision';
 import { CONFIG } from '@/core/config';
 import type { Landmark } from '@/core/types';
 import {
+  createHandLandmarker,
   HandPostProcessor,
+  HandTracker,
   rawDetectionToMirrored,
   type RawHandDetection,
 } from '@/vision/handTracker';
@@ -25,6 +28,33 @@ function makeRawHand(
 }
 
 describe('handTracker post-processing', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('falls back to CPU delegate when GPU delegate initialization fails', async () => {
+    const fakeModel = { close: vi.fn() } as unknown as HandLandmarker;
+    type WasmFileset = Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>>;
+    const forVisionTasks = vi
+      .fn<typeof FilesetResolver.forVisionTasks>()
+      .mockResolvedValue({} as WasmFileset);
+    const createFromOptions = vi
+      .fn<typeof HandLandmarker.createFromOptions>()
+      .mockRejectedValueOnce(new Error('WebGL context unavailable'))
+      .mockResolvedValueOnce(fakeModel);
+
+    const model = await createHandLandmarker({ forVisionTasks, createFromOptions });
+    expect(model).toBe(fakeModel);
+    expect(createFromOptions).toHaveBeenCalledTimes(2);
+    const firstOpts = createFromOptions.mock.calls[0]?.[1] as {
+      baseOptions?: { delegate?: string };
+    };
+    const secondOpts = createFromOptions.mock.calls[1]?.[1] as {
+      baseOptions?: { delegate?: string };
+    };
+    expect(firstOpts.baseOptions?.delegate).toBe('GPU');
+    expect(secondOpts.baseOptions?.delegate).toBe('CPU');
+  });
   it('mirrors X coordinates and handedness once in rawDetectionToMirrored', () => {
     const raw = makeRawHand(0.2, 0.7, 'Left');
     const mirrored = rawDetectionToMirrored(raw);
@@ -62,5 +92,54 @@ describe('handTracker post-processing', () => {
     expect(frame3[0]?.id).not.toBe(firstId);
     // Fresh One Euro filter passes first sample straight through without lag.
     expect(frame3[0]?.landmarks[0]?.x).toBeCloseTo(0.8, 6);
+  });
+
+  it('pauses scheduled frames on hidden tab, resumes on visible, and cleans up on dispose()', async () => {
+    const closeMock = vi.fn();
+    const fakeModel = { close: closeMock } as unknown as HandLandmarker;
+    const cancelVfc = vi.fn();
+    let vfcSeq = 0;
+    const requestVfc = vi.fn(() => {
+      vfcSeq += 1;
+      return vfcSeq;
+    });
+    const fakeVideo = {
+      requestVideoFrameCallback: requestVfc,
+      cancelVideoFrameCallback: cancelVfc,
+      readyState: 0,
+      videoWidth: 1280,
+      paused: false,
+      ended: false,
+    } as unknown as HTMLVideoElement;
+
+    const listeners = new Map<string, () => void>();
+    const fakeDoc = {
+      visibilityState: 'visible' as DocumentVisibilityState,
+      addEventListener: vi.fn((type: string, cb: () => void) => {
+        listeners.set(type, cb);
+      }),
+      removeEventListener: vi.fn((type: string) => {
+        listeners.delete(type);
+      }),
+    };
+    vi.stubGlobal('document', fakeDoc);
+
+    const tracker = new HandTracker(async () => Promise.resolve(fakeModel));
+    await tracker.start(fakeVideo, vi.fn(), vi.fn());
+    expect(requestVfc).toHaveBeenCalledTimes(1);
+
+    fakeDoc.visibilityState = 'hidden';
+    listeners.get('visibilitychange')?.();
+    expect(cancelVfc).toHaveBeenCalledWith(1);
+
+    fakeDoc.visibilityState = 'visible';
+    listeners.get('visibilitychange')?.();
+    expect(requestVfc).toHaveBeenCalledTimes(2);
+
+    tracker.dispose();
+    expect(cancelVfc).toHaveBeenCalledWith(2);
+    expect(listeners.size).toBe(0);
+    expect(closeMock).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
   });
 });

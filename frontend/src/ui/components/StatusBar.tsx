@@ -48,6 +48,7 @@ export function StatusBar({ drawerOpen, onToggleDrawer }: StatusBarProps): React
   const sessions = useSessionStore((s) => s.sessions);
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const saveStatus = useSessionStore((s) => s.saveStatus);
+  const backendOffline = useSessionStore((s) => s.backendOffline);
   const activeSession = sessions.find((s) => s.id === activeSessionId);
 
   return (
@@ -57,6 +58,11 @@ export function StatusBar({ drawerOpen, onToggleDrawer }: StatusBarProps): React
         <span className={`gl-status-chip gl-status-${trackingStatus}`} role="status">
           {statusLabel(trackingStatus)}
         </span>
+        {backendOffline && (
+          <span className="gl-status-chip gl-status-offline" role="status">
+            Offline: saving disabled
+          </span>
+        )}
         {activeSession && (
           <span className="gl-status-chip" aria-live="polite">
             {activeSession.name} · {saveLabel(saveStatus)}

@@ -133,5 +133,7 @@ describe('GestureMachine', () => {
     expect(cancelled.phase).toBe('IDLE');
     expect(cancelled.liveLine).toBeNull();
     expect(cancelled.events).toEqual([{ type: 'cancel' }]);
+
+    expect(gm.cancel().events).toEqual([]);
   });
 });

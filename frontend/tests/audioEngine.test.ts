@@ -9,11 +9,12 @@ describe('AudioEngine', () => {
 
   it('stays uninitialized until resume() and tears down cleanly on dispose()', async () => {
     const resumeMock = vi.fn().mockResolvedValue(undefined);
+    const suspendMock = vi.fn().mockResolvedValue(undefined);
     const closeMock = vi.fn().mockResolvedValue(undefined);
     const disconnectMock = vi.fn();
 
     const makeNode = () => ({
-      gain: { value: 0, setTargetAtTime: vi.fn() },
+      gain: { value: 0, setTargetAtTime: vi.fn(), cancelScheduledValues: vi.fn() },
       threshold: { value: 0 },
       knee: { value: 0 },
       ratio: { value: 0 },
@@ -39,6 +40,10 @@ describe('AudioEngine', () => {
         this.state = 'running';
         await resumeMock();
       });
+      suspend = vi.fn(async () => {
+        this.state = 'suspended';
+        await suspendMock();
+      });
       close = closeMock;
     }
 
@@ -51,6 +56,13 @@ describe('AudioEngine', () => {
     await engine.resume();
     expect(engine.isReady()).toBe(true);
     expect(resumeMock).toHaveBeenCalledTimes(1);
+
+    engine.setSfxMuted(true);
+    engine.setSfxMuted(false);
+    await engine.suspendForHidden();
+    expect(suspendMock).toHaveBeenCalledTimes(1);
+    await engine.resumeFromVisible();
+    expect(resumeMock).toHaveBeenCalledTimes(2);
 
     engine.setMasterVolume(0.75);
     engine.dispose();

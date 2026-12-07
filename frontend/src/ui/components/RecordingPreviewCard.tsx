@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react';
 import { useRecordingStore } from '@/ui/hooks/useRecordingStore';
+import { useSessionStore } from '@/ui/hooks/useSessionStore';
 import { formatByteSize, formatDurationSeconds } from '@/ui/utils/format';
 
 const PERCENT_MULT = 100;
@@ -11,6 +12,7 @@ export function RecordingPreviewCard(): ReactElement | null {
   const uploadProgress = useRecordingStore((s) => s.uploadProgress);
   const uploadPreviewClip = useRecordingStore((s) => s.uploadPreviewClip);
   const clearPreviewClip = useRecordingStore((s) => s.clearPreviewClip);
+  const backendOffline = useSessionStore((s) => s.backendOffline);
 
   if (!previewClip) {
     return null;
@@ -49,7 +51,12 @@ export function RecordingPreviewCard(): ReactElement | null {
           <button
             type="button"
             className="gl-btn gl-btn-primary"
-            disabled={isUploading}
+            disabled={isUploading || backendOffline}
+            title={
+              backendOffline
+                ? 'Backend offline: download locally instead'
+                : 'Upload clip to backend server'
+            }
             onClick={() => {
               void uploadPreviewClip();
             }}
