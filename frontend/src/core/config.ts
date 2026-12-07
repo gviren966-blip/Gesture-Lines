@@ -182,7 +182,7 @@ export const CONFIG = {
   },
   audio: {
     /** linear gain [0, 1]: default Web Audio master output level before limiter */
-    masterGain: 0.6,
+    masterGain: 0.65,
     /** boolean flag: enable synthesized guitar/sound effects */
     enableSfx: true,
     /** boolean flag (OPTIONAL): enable mic/file audio reactive visuals (default off) */
@@ -193,41 +193,77 @@ export const CONFIG = {
     strings: [82.41, 110.0, 146.83, 196.0, 246.94, 329.63] as readonly number[],
     /** assignment strategy: "creation" (1..6 open E..E, 7+ higher frets) | "length" */
     stringAssignment: 'creation' as 'creation' | 'length',
-    /** dB: acoustic-body warmth peaking boost (~100 Hz and ~200 Hz, Q=2) before reverb */
-    bodyGainDb: 3.0,
-    /** linear ratio [0, 1]: wet convolution reverb send mix */
-    reverbMix: 0.25,
-    /** seconds: procedural reverb impulse tail length */
-    reverbSeconds: 2.0,
+    /** linear ratio [0, 1]: parallel acoustic-body resonance ConvolverNode wet mix */
+    bodyMix: 0.25,
+    /** linear ratio [0, 1]: wet parallel room reverb send mix */
+    reverbMix: 0.28,
+    /** milliseconds: early-reflection room reverb pre-delay before Haas widening */
+    reverbPreDelayMs: 18,
+    /** milliseconds: subtle left/right Haas delay spread on reverb send */
+    reverbHaasMs: 12,
+    /** seconds: procedural room reverb impulse tail length */
+    reverbSeconds: 2.2,
     /** milliseconds: stagger delay between notes when multiple lines strum in one frame */
     strumStaggerMs: 20,
-    /** linear gain [0, 1]: peak continuous E2+B2 sine drone gain at full scene energy */
+    /** linear gain [0, 1]: peak continuous E2+B2+E3 detuned sine drone gain at full energy */
     droneGain: 0.03,
-    /** linear gain [0, 1]: near-silent resting drone floor when scene is calm */
-    droneIdleGain: 0.002,
+    /** linear gain [0, 1]: resting low drone bed floor when scene energy is zero */
+    droneIdleGain: 0.008,
+    /** seconds: fade-in time constant (~2 s swell) when drone starts */
+    droneFadeInSeconds: 0.7,
+    /** Hz: slow LFO frequency modulating the 400 Hz drone lowpass cutoff */
+    droneLfoHz: 0.07,
+    /** Hz: base lowpass filter cutoff smoothing the 3x3 sine drone */
+    droneCutoffHz: 400,
+    /** dB: transient drone duck depth (~4 dB) for 300 ms on each pluck */
+    duckDb: 4,
+    /** seconds: duration drone stays ducked per pluck before recovering */
+    duckHoldSeconds: 0.3,
+    /** cents: random +/- pitch humanization per pluck to avoid machine-gun repetition */
+    humanizeCents: 3,
+    /** dB: random +/- amplitude humanization per pluck */
+    humanizeGainDb: 1.5,
+    /** cents: initial sharp attack pitch drop relaxed over 120 ms on strong plucks */
+    strongPluckPitchDropCents: 8,
+    /** seconds: relaxation time for strong-pluck pitch drop (~120 ms across 3 tau) */
+    strongPluckPitchDropSeconds: 0.12,
     /** linear gain [0, 1]: soft sine+triangle stretch tone gain while pulling a line */
-    stretchToneGain: 0.05,
-    /** seconds: portamento/smoothing time constant (`setTargetAtTime`) for stretch pitch & clicks */
+    stretchToneGain: 0.045,
+    /** seconds: portamento/smoothing time constant (`setTargetAtTime`) for stretch pitch & gain */
     stretchSmoothSeconds: 0.06,
+    /** Hz: gentle vibrato rate on sustained stretch tone */
+    stretchVibratoHz: 5,
+    /** cents: gentle vibrato depth fading in after 300 ms while stretching */
+    stretchVibratoCents: 8,
+    /** seconds: delay before stretch vibrato fades in */
+    stretchVibratoDelaySeconds: 0.3,
+    /** linear gain [0, 1]: quiet spark-burst riser peak gain on multi-crossing sparks */
+    sparkRiserGain: 0.035,
+    /** seconds: spark-burst filtered-noise + sine sweep duration */
+    sparkRiserSeconds: 1.0,
+    /** count: simultaneous hot line intersections triggering the quiet spark riser */
+    sparkRiserMinCrossings: 3,
+    /** milliseconds: cooldown between spark-burst risers */
+    sparkRiserCooldownMs: 1400,
     /** linear gain [0, 1]: maximum Karplus-Strong plucked string voice gain */
-    pluckGain: 0.42,
+    pluckGain: 0.45,
     /** linear gain [0, 1]: soft commit pluck gain for a newly placed line */
     commitPluckStrength: 0.45,
     /** seconds: Karplus-Strong buffer decay for low E string (~82.41 Hz) */
-    pluckLowEDecaySeconds: 3.5,
+    pluckLowEDecaySeconds: 4.0,
     /** seconds: Karplus-Strong buffer decay for high E string (~329.63 Hz) */
-    pluckHighEDecaySeconds: 2.0,
-    /** dimensionless [0, 1]: Karplus-Strong two-point average loop filter damping factor */
+    pluckHighEDecaySeconds: 2.2,
+    /** dimensionless [0, 1]: Karplus-Strong base loop damping factor */
     ksDamping: 0.996,
-    /** dimensionless [0, 1]: base pick position used when pre-rendering cached KS string buffers */
+    /** dimensionless [0, 1]: base pick position used for KS comb excitation */
     ksPickPosition: 0.16,
-    /** Hz: minimum lowpass cutoff for a gentle bridge/neck touch */
+    /** Hz: minimum lowpass cutoff for gentle / neck touches */
     pluckCutoffMinHz: 1100,
-    /** Hz: maximum lowpass cutoff for a bright strong bridge pluck */
-    pluckCutoffMaxHz: 7200,
-    /** count: maximum simultaneous synth voices before stealing the quietest voice */
-    maxPolyphony: 8,
-    /** seconds: smoothing time constant for drone level updates */
+    /** Hz: maximum lowpass cutoff for strong bridge plucks */
+    pluckCutoffMaxHz: 7600,
+    /** count: maximum simultaneous plucked voices before 5 ms quietest-voice stealing */
+    maxPolyphony: 10,
+    /** seconds: smoothing time constant for drone swell updates */
     droneSmoothSeconds: 0.2,
     /** count: FFT window size for micAnalyser (`AnalyserNode.fftSize`) */
     analyserFftSize: 1024,
@@ -241,10 +277,14 @@ export const CONFIG = {
     micJitterBoost: 1.5,
     /** multiplier: extra spark emission rate added at mic level 1.0 */
     micSparkBoost: 2.0,
-    /** dB: master DynamicsCompressor threshold */
-    compressorThresholdDb: -12,
-    /** ratio: master DynamicsCompressor compression ratio */
-    compressorRatio: 8,
+    /** dB: bus DynamicsCompressor threshold (-18 dB gentle glue) */
+    compressorThresholdDb: -18,
+    /** ratio: bus DynamicsCompressor ratio (3:1) */
+    compressorRatio: 3,
+    /** dB: final safety brickwall limiter threshold before output/recorder */
+    limiterThresholdDb: -1.5,
+    /** ratio: final safety brickwall limiter ratio */
+    limiterRatio: 20,
   },
   api: {
     /** URL path prefix: proxied by Vite dev server to the FastAPI backend */

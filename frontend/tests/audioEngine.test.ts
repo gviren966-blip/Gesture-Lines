@@ -1,21 +1,25 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AudioEngine } from '@/audio/audioEngine';
 
-describe('AudioEngine', () => {
+describe('AudioEngine (master mix graph, body convolver, Haas reverb, ducking)', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
-  it('builds body peaking filters + reverb + limiter on resume and disconnects on dispose()', async () => {
+  it('wires HPF, body convolver, EQ, Haas reverb, compressor, soft-clip, limiter, and tears down cleanly', async () => {
     const resumeMock = vi.fn().mockResolvedValue(undefined);
     const suspendMock = vi.fn().mockResolvedValue(undefined);
     const closeMock = vi.fn().mockResolvedValue(undefined);
     const disconnectMock = vi.fn();
-    const filterFreqs: number[] = [];
 
     const makeNode = () => ({
-      gain: { value: 0, setTargetAtTime: vi.fn(), cancelScheduledValues: vi.fn() },
+      gain: {
+        value: 0,
+        setValueAtTime: vi.fn(),
+        setTargetAtTime: vi.fn(),
+        cancelScheduledValues: vi.fn(),
+      },
       threshold: { value: 0 },
       knee: { value: 0 },
       ratio: { value: 0 },
@@ -23,6 +27,9 @@ describe('AudioEngine', () => {
       release: { value: 0 },
       frequency: { value: 0 },
       Q: { value: 0 },
+      delayTime: { value: 0 },
+      curve: null,
+      oversample: 'none',
       type: 'lowpass',
       buffer: null,
       connect: vi.fn(),
@@ -30,6 +37,7 @@ describe('AudioEngine', () => {
     });
 
     const filters: ReturnType<typeof makeNode>[] = [];
+    const delays: ReturnType<typeof makeNode>[] = [];
 
     class FakeAudioContext {
       state: AudioContextState = 'suspended';
@@ -39,6 +47,14 @@ describe('AudioEngine', () => {
       createGain = vi.fn(() => makeNode());
       createConvolver = vi.fn(() => makeNode());
       createDynamicsCompressor = vi.fn(() => makeNode());
+      createWaveShaper = vi.fn(() => makeNode());
+      createChannelSplitter = vi.fn(() => makeNode());
+      createChannelMerger = vi.fn(() => makeNode());
+      createDelay = vi.fn(() => {
+        const node = makeNode();
+        delays.push(node);
+        return node;
+      });
       createBiquadFilter = vi.fn(() => {
         const node = makeNode();
         filters.push(node);
@@ -62,16 +78,20 @@ describe('AudioEngine', () => {
 
     const engine = new AudioEngine();
     expect(engine.isReady()).toBe(false);
-    expect(engine.getContext()).toBeNull();
 
     await engine.resume();
     expect(engine.isReady()).toBe(true);
-    expect(resumeMock).toHaveBeenCalledTimes(1);
-    for (const f of filters) {
-      filterFreqs.push(f.frequency.value);
-    }
-    expect(filterFreqs).toEqual([100, 200]);
+    expect(filters.map((f) => `${f.type}:${String(f.frequency.value)}`)).toEqual([
+      'highpass:45',
+      'peaking:300',
+      'highshelf:6000',
+    ]);
+    // 18 ms pre-delay + 12 ms Haas stereo offset
+    expect(delays.map((d) => d.delayTime.value)).toEqual([0.018, 0.03]);
 
+    engine.duckDrone();
+    engine.setBodyMix(0.3);
+    engine.setReverbMix(0.28);
     engine.setSfxMuted(true);
     engine.setSfxMuted(false);
     await engine.suspendForHidden();
@@ -79,7 +99,6 @@ describe('AudioEngine', () => {
     await engine.resumeFromVisible();
     expect(resumeMock).toHaveBeenCalledTimes(2);
 
-    engine.setMasterVolume(0.75);
     engine.dispose();
     expect(engine.isReady()).toBe(false);
     expect(closeMock).toHaveBeenCalledTimes(1);

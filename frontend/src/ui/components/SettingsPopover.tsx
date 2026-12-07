@@ -9,6 +9,7 @@ export interface SettingsPopoverProps {
   readonly open: boolean;
   readonly onClose: () => void;
   readonly onToggleMicReactive: (next: boolean) => void;
+  readonly onSoundCheck?: () => void;
 }
 
 const PERCENT_MULT = 100;
@@ -18,6 +19,7 @@ export function SettingsPopover({
   open,
   onClose,
   onToggleMicReactive,
+  onSoundCheck,
 }: SettingsPopoverProps): ReactElement | null {
   const ref = useRef<HTMLDivElement | null>(null);
   const lineCountCap = useSettingsStore((s) => s.lineCountCap);
@@ -191,6 +193,21 @@ export function SettingsPopover({
             }}
           />
         </label>
+      )}
+
+      {import.meta.env.DEV && onSoundCheck && (
+        <div className="gl-setting-row">
+          <span>Guitar audition (dev)</span>
+          <button
+            type="button"
+            className="gl-btn"
+            onClick={onSoundCheck}
+            aria-label="Run sound check"
+            title="Play open strings E2–E4, a strum, and a chord"
+          >
+            Sound check
+          </button>
+        </div>
       )}
     </div>
   );

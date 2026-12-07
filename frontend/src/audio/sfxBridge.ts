@@ -4,24 +4,27 @@ import { assignGuitarNote } from '@/core/audio/guitarTuning';
 import { CONFIG } from '@/core/config';
 import { dist } from '@/core/math/vec';
 import type { Line } from '@/core/types';
+import type { LineIntersection } from '@/scene/intersections';
 import type { PluckEvent } from '@/scene/pluck';
 import type { CommittedLineEndpoints } from '@/vision/gestureMachine';
 
 /**
  * Stateful frame bridge translating drained pluck/commit queues, live stretch endpoints,
- * and total scene line energy directly into Karplus-Strong guitar SFX without energy-diff guessing.
+ * energized intersections, and total line energy into guitar-tuned Web Audio SFX.
  */
 export class SfxFrameBridge {
   private prevLiveLine: CommittedLineEndpoints | null = null;
 
-  /** Dispatch stretch portamento glide, soft commit plucks, left-to-right strummed plucks, and drone swell. */
+  /** Dispatch stretch portamento, soft commit plucks, left-to-right strums, drone, and spark riser. */
   step(
     sfx: SoundEffects,
     lines: readonly Line[],
     liveLine: CommittedLineEndpoints | null,
+    intersections: readonly LineIntersection[],
     plucks: readonly PluckEvent[],
     commits: readonly Line[],
     dtSeconds: number,
+    nowMs: number,
     strumStaggerMs: number = CONFIG.audio.strumStaggerMs,
     pluckSfxEnabled = true,
   ): void {
@@ -67,9 +70,20 @@ export class SfxFrameBridge {
     }
 
     let totalEnergy = 0;
+    const lineEnergyById = new Map<string, number>();
     for (const line of lines) {
       totalEnergy += line.energy;
+      lineEnergyById.set(line.id, line.energy);
     }
     sfx.updateDrone(totalEnergy);
+
+    const hotCrossings = intersections.filter((hit) => {
+      const eA = lineEnergyById.get(hit.lineAId) ?? 0;
+      const eB = lineEnergyById.get(hit.lineBId) ?? 0;
+      return Math.max(eA, eB) > CONFIG.particles.energyThreshold;
+    }).length;
+    if (hotCrossings >= CONFIG.audio.sparkRiserMinCrossings) {
+      (sfx as { playSparkRiser?: (t: number) => void }).playSparkRiser?.(nowMs);
+    }
   }
 }

@@ -155,6 +155,7 @@ export function VideoStage(): ReactElement {
             onSaveSession={() => {
               void useSessionStore.getState().saveCurrentLines(false);
             }}
+            onSoundCheck={import.meta.env.DEV ? audio.playSoundCheck : undefined}
           />
 
           <RecordingPreviewCard />

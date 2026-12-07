@@ -68,6 +68,7 @@ export function useSceneLoop(
         const micLevel = audioController.stepAudioFrame(
           lines,
           liveLine,
+          intersections,
           plucks,
           commits,
           dtSeconds,

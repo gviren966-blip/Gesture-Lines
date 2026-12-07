@@ -3,8 +3,9 @@ import { CONFIG } from '@/core/config';
 const HALF = 0.5;
 const MIN_PICK_EDGE = 0.06;
 const MAX_PICK_EDGE = 0.5;
-const END_FADE_SECONDS = 0.02;
+const END_FADE_SECONDS = 0.025;
 const ALLPASS_MIN_FRAC = 0.15;
+const MAX_BUFFER_PEAK = 0.86;
 
 function createSeededRng(seed: number): () => number {
   let state = (seed | 0) ^ 0x9e3779b9;
@@ -16,7 +17,7 @@ function createSeededRng(seed: number): () => number {
   };
 }
 
-/** Compute pitch-scaled decay duration: ~3.5 s at low E (82.41 Hz) down to ~2.0 s at high E (329.63 Hz). */
+/** Compute pitch-scaled decay duration: ~4.0 s at low E (82.41 Hz) down to ~2.2 s at high E (329.63 Hz). */
 export function pluckDecaySecondsForFreq(freq: number): number {
   const lowHz = CONFIG.audio.strings[0] ?? 82.41;
   const highHz = CONFIG.audio.strings[CONFIG.audio.strings.length - 1] ?? 329.63;
@@ -27,25 +28,32 @@ export function pluckDecaySecondsForFreq(freq: number): number {
 }
 
 /**
- * Pure Karplus-Strong physical-model guitar string synthesizer using a fractional
- * first-order allpass delay line (exact pitch) and pick-position comb excitation.
+ * Pure physical-model guitar string synthesizer using:
+ * - allpass fractional delay line for exact equal-tempered pitch
+ * - zero-phase-symmetric 3-tap frequency-dependent loop filter (high harmonics decay faster than lows)
+ * - pick-position comb filter + velocity/brightness lowpass excitation burst
+ * - peak guaranteed strictly < 0.95 and zero NaNs.
  */
 export function renderPluckBuffer(
   freq: number,
   sampleRate: number,
   seconds: number,
   damping = CONFIG.audio.ksDamping,
-  pickPosition = 0.18,
+  pickPosition = CONFIG.audio.ksPickPosition,
   seed = 1337,
+  velocityBrightness = 0.85,
 ): Float32Array<ArrayBuffer> {
   const totalSamples = Math.max(1, Math.round(sampleRate * seconds));
   const out = new Float32Array(new ArrayBuffer(totalSamples * Float32Array.BYTES_PER_ELEMENT));
+  const safeFreq = Math.max(25, freq);
+  const bright = Math.max(0, Math.min(1, velocityBrightness));
 
-  // Subtract 0.5-sample group delay introduced by the two-point average loop filter.
-  const exactPeriod = Math.max(2.5, sampleRate / Math.max(20, freq) - HALF);
+  // Symmetric 3-tap causal loop filter `[k, 1 - 2k, k]` has exact constant 1.0-sample group delay
+  // across frequencies so partials stay harmonic without stretching out of tune.
+  const exactPeriod = Math.max(3.5, sampleRate / safeFreq - 1.0);
   let delayLen = Math.floor(exactPeriod);
   let frac = exactPeriod - delayLen;
-  if (frac < ALLPASS_MIN_FRAC && delayLen > 2) {
+  if (frac < ALLPASS_MIN_FRAC && delayLen > 3) {
     delayLen -= 1;
     frac += 1;
   }
@@ -61,43 +69,76 @@ export function renderPluckBuffer(
   }
   noiseMean /= delayLen;
 
-  // Apply pick-position comb filter (`noise[i] - noise[i - combOffset]`).
+  // Apply pick-position comb filter followed by strength-dependent lowpass excitation shaping.
   const edgeDist = Math.max(
     MIN_PICK_EDGE,
     Math.min(MAX_PICK_EDGE, Math.min(pickPosition, 1 - pickPosition)),
   );
   const combOffset = Math.max(1, Math.min(delayLen - 1, Math.round(delayLen * edgeDist)));
+  const exciteLpCutoff = 1200 + 6800 * bright;
+  const exciteAlpha = Math.max(
+    0.08,
+    Math.min(0.95, (2 * Math.PI * exciteLpCutoff) / (2 * Math.PI * exciteLpCutoff + sampleRate)),
+  );
+
   const ring = new Float32Array(delayLen);
+  let lpState = 0;
   let maxPeak = 1e-6;
   for (let i = 0; i < delayLen; i += 1) {
     const sample = (rawNoise[i] ?? 0) - noiseMean;
     const delayed = i >= combOffset ? (rawNoise[i - combOffset] ?? 0) - noiseMean : 0;
-    const comb = sample - delayed;
-    ring[i] = comb;
-    maxPeak = Math.max(maxPeak, Math.abs(comb));
+    lpState += exciteAlpha * (sample - delayed - lpState);
+    ring[i] = lpState;
+    maxPeak = Math.max(maxPeak, Math.abs(lpState));
   }
+  const initScale = MAX_BUFFER_PEAK / maxPeak;
   for (let i = 0; i < delayLen; i += 1) {
-    ring[i] = (ring[i] ?? 0) / maxPeak;
+    ring[i] = (ring[i] ?? 0) * initScale;
   }
+
+  // Compute frequency-dependent loop gain & HF damping coefficient (soft notes lose HF faster).
+  const cyclesInDuration = safeFreq * Math.max(0.5, seconds);
+  const targetLoopGain = Math.min(
+    0.9992,
+    Math.max(damping * 0.96, Math.pow(0.004, 1 / cyclesInDuration)),
+  );
+  const hfBlend = 0.24 - 0.1 * bright; // larger blend = steeper high-frequency rolloff per cycle
 
   let writeIdx = 0;
-  let prevSample = ring[delayLen - 1] ?? 0;
+  let prev1 = ring[delayLen - 1] ?? 0;
+  let prev2 = ring[Math.max(0, delayLen - 2)] ?? prev1;
   let allpassInPrev = 0;
   let allpassOutPrev = 0;
+  let globalPeak = 1e-6;
 
   for (let i = 0; i < totalSamples; i += 1) {
-    const current = ring[writeIdx] ?? 0;
-    const avg = HALF * (current + prevSample) * damping;
-    const apOut = allpassCoef * (avg - allpassOutPrev) + allpassInPrev;
-    allpassInPrev = avg;
+    const s0 = ring[writeIdx] ?? 0;
+
+    // 3-tap symmetric lowpass on sequential delayed output has exact 1.0-sample group delay
+    // while damping high partials faster than fundamental lows.
+    const lp = targetLoopGain * (hfBlend * s0 + (1 - 2 * hfBlend) * prev1 + hfBlend * prev2);
+    const apOut = allpassCoef * (lp - allpassOutPrev) + allpassInPrev;
+    allpassInPrev = lp;
     allpassOutPrev = apOut;
-    prevSample = current;
-    ring[writeIdx] = apOut;
-    out[i] = current;
+
+    prev2 = prev1;
+    prev1 = s0;
+
+    const safeOut = Number.isFinite(apOut) ? apOut : 0;
+    ring[writeIdx] = safeOut;
+    out[i] = s0;
+    globalPeak = Math.max(globalPeak, Math.abs(s0));
     writeIdx = (writeIdx + 1) % delayLen;
   }
 
-  // Smooth short cosine tail fade to guarantee click-free loop buffer end.
+  // Clamp peak strictly below 0.95 regardless of input parameters and apply clean cosine tail fade.
+  if (globalPeak > MAX_BUFFER_PEAK) {
+    const norm = MAX_BUFFER_PEAK / globalPeak;
+    for (let i = 0; i < totalSamples; i += 1) {
+      out[i] = (out[i] ?? 0) * norm;
+    }
+  }
+
   const fadeSamples = Math.min(totalSamples, Math.round(sampleRate * END_FADE_SECONDS));
   const fadeStart = totalSamples - fadeSamples;
   for (let i = 0; i < fadeSamples; i += 1) {
@@ -108,20 +149,17 @@ export function renderPluckBuffer(
   return out;
 }
 
-/**
- * Pure autocorrelation pitch estimator for unit-testing rendered Karplus-Strong buffers.
- * Searches around `[0.75 * period, 1.25 * period]` after the initial attack transient.
- */
+/** Pure autocorrelation pitch estimator for testing rendered Karplus-Strong buffers. */
 export function estimateFundamentalHz(
   samples: Float32Array,
   sampleRate: number,
   expectedFreqHz: number,
 ): number {
-  const startOffset = Math.min(samples.length - 1, Math.round(sampleRate * 0.04));
+  const startOffset = Math.min(samples.length - 1, Math.round(sampleRate * 0.05));
   const nominalLag = sampleRate / expectedFreqHz;
   const minLag = Math.max(4, Math.floor(nominalLag * 0.75));
   const maxLag = Math.min(Math.floor(samples.length / 2), Math.ceil(nominalLag * 1.25));
-  const windowLen = Math.min(Math.round(sampleRate * 0.12), samples.length - startOffset - maxLag);
+  const windowLen = Math.min(Math.round(sampleRate * 0.14), samples.length - startOffset - maxLag);
 
   let bestLag = minLag;
   let bestCorr = -Infinity;
@@ -146,7 +184,6 @@ export function estimateFundamentalHz(
     }
   }
 
-  // Parabolic interpolation around best integer lag for sub-sample pitch resolution.
   const left = corrs.get(bestLag - 1) ?? bestCorr;
   const right = corrs.get(bestLag + 1) ?? bestCorr;
   const denom = 2 * (left - 2 * bestCorr + right);

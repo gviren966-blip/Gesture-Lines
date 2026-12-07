@@ -19,6 +19,7 @@ export interface ControlBarProps {
   readonly onClear: () => void;
   readonly onToggleRecord: () => void;
   readonly onSaveSession: () => void;
+  readonly onSoundCheck?: () => void;
 }
 
 const PERCENT_SCALE = 100;
@@ -34,6 +35,7 @@ export function ControlBar({
   onClear,
   onToggleRecord,
   onSaveSession,
+  onSoundCheck,
 }: ControlBarProps): ReactElement {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -223,6 +225,7 @@ export function ControlBar({
           setSettingsOpen(false);
         }}
         onToggleMicReactive={onToggleMicReactive}
+        onSoundCheck={onSoundCheck}
       />
 
       <input

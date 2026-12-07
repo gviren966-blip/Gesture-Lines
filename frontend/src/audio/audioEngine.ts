@@ -1,45 +1,21 @@
+import { buildMasterAudioGraph, type MasterAudioGraph } from '@/audio/audioGraph';
 import { CONFIG } from '@/core/config';
 
-const COMPRESSOR_KNEE_DB = 10;
-const COMPRESSOR_ATTACK_S = 0.003;
-const COMPRESSOR_RELEASE_S = 0.15;
-const REVERB_CHANNELS = 2;
-const REVERB_DECAY_POWER = 2.4;
-const BODY_LOW_HZ = 100;
-const BODY_HIGH_HZ = 200;
-const BODY_FILTER_Q = 2;
-
-function buildImpulseResponse(ctx: AudioContext, seconds: number): AudioBuffer {
-  const length = Math.max(1, Math.floor(ctx.sampleRate * seconds));
-  const buffer = ctx.createBuffer(REVERB_CHANNELS, length, ctx.sampleRate);
-  for (let ch = 0; ch < REVERB_CHANNELS; ch += 1) {
-    const channel = buffer.getChannelData(ch);
-    for (let i = 0; i < length; i += 1) {
-      const env = Math.pow(1 - i / length, REVERB_DECAY_POWER);
-      channel[i] = (Math.random() * 2 - 1) * env;
-    }
-  }
-  return buffer;
-}
+const DUCK_ATTACK_TAU_S = 0.012;
+const DUCK_RELEASE_TAU_S = 0.085;
+const MUTE_FADE_TAU_S = 0.005;
 
 /**
- * Single shared Web Audio engine managing the `AudioContext`, acoustic-body peaking filters
- * (~100 Hz & ~200 Hz, +3 dB, Q 2) before reverb, procedural reverb send, compressor/limiter,
- * master gain, post-reverb/post-limiter recording tap, and clean teardown.
+ * Single shared Web Audio engine managing the `AudioContext`, master acoustic mix graph,
+ * transient drone ducking, autoplay `resume()`, hidden-tab suspension, recorder tap, and cleanup.
  */
 export class AudioEngine {
   private ctx: AudioContext | null = null;
-  private masterGain: GainNode | null = null;
-  private dryBus: GainNode | null = null;
-  private wetGain: GainNode | null = null;
-  private sfxBus: GainNode | null = null;
-  private bodyLow: BiquadFilterNode | null = null;
-  private bodyHigh: BiquadFilterNode | null = null;
-  private compressor: DynamicsCompressorNode | null = null;
-  private convolver: ConvolverNode | null = null;
+  private graph: MasterAudioGraph | null = null;
   private recordDest: MediaStreamAudioDestinationNode | null = null;
   private recordMicSource: MediaStreamAudioSourceNode | null = null;
   private volume: number = CONFIG.audio.masterGain;
+  private bodyMix: number = CONFIG.audio.bodyMix;
   private reverbMix: number = CONFIG.audio.reverbMix;
   private sfxMuted = false;
   private suspendedForHidden = false;
@@ -54,14 +30,19 @@ export class AudioEngine {
     return this.ctx;
   }
 
-  /** Return the synth bus node feeding acoustic-body EQ, reverb, and limiter. */
+  /** Return the voice bus node feeding HPF, body convolver, EQ, Haas reverb, and limiter. */
   getOutputBus(): AudioNode | null {
-    return this.dryBus;
+    return this.graph?.voiceBus ?? null;
   }
 
-  /** Return the compressor node for connecting direct dry sources such as media elements. */
+  /** Return the ducked bus node dedicated to the continuous drone layer. */
+  getDroneBus(): AudioNode | null {
+    return this.graph?.droneDuckGain ?? this.graph?.voiceBus ?? null;
+  }
+
+  /** Return the final limiter input node for connecting direct external media sources. */
   getMasterInput(): AudioNode | null {
-    return this.compressor;
+    return this.graph?.limiter ?? null;
   }
 
   /** Lazily create (on first user gesture) and resume the shared `AudioContext`. */
@@ -75,27 +56,43 @@ export class AudioEngine {
     }
 
     if (!this.ctx) {
-      this.initGraph(new AudioCtx());
+      this.ctx = new AudioCtx();
+      this.graph = buildMasterAudioGraph(this.ctx, this.volume, this.bodyMix, this.reverbMix);
+      if (this.sfxMuted) {
+        this.graph.sfxMuteGain.gain.setValueAtTime(0, this.ctx.currentTime);
+      }
     }
     this.suspendedForHidden = false;
-    if (this.ctx && this.ctx.state === 'suspended') {
+    if (this.ctx.state === 'suspended') {
       await this.ctx.resume();
     }
     return this.ctx;
   }
 
-  /** Mute or unmute dry+wet SFX buses immediately (also silences active reverb tails). */
+  /** Smoothly duck the drone by `duckDb` for `duckHoldSeconds` on each plucked note. */
+  duckDrone(): void {
+    if (!this.ctx || !this.graph) {
+      return;
+    }
+    const now = this.ctx.currentTime;
+    const gainParam = this.graph.droneDuckGain.gain;
+    const duckLinear = Math.pow(10, -Math.abs(CONFIG.audio.duckDb) / 20);
+    (gainParam as { cancelScheduledValues?: (t: number) => void }).cancelScheduledValues?.(now);
+    gainParam.setTargetAtTime(duckLinear, now, DUCK_ATTACK_TAU_S);
+    gainParam.setTargetAtTime(1, now + CONFIG.audio.duckHoldSeconds, DUCK_RELEASE_TAU_S);
+  }
+
+  /** Mute or unmute all synth buses smoothly via `setTargetAtTime` (silencing reverb tails). */
   setSfxMuted(muted: boolean): void {
     this.sfxMuted = muted;
-    if (this.ctx && this.sfxBus) {
+    if (this.ctx && this.graph) {
       const now = this.ctx.currentTime;
-      (this.sfxBus.gain as { cancelScheduledValues?: (t: number) => void }).cancelScheduledValues?.(
-        now,
-      );
-      this.sfxBus.gain.setTargetAtTime(
+      const gainParam = this.graph.sfxMuteGain.gain;
+      (gainParam as { cancelScheduledValues?: (t: number) => void }).cancelScheduledValues?.(now);
+      gainParam.setTargetAtTime(
         muted ? 0 : 1,
         now,
-        muted ? 0.004 : CONFIG.audio.stretchSmoothSeconds,
+        muted ? MUTE_FADE_TAU_S : CONFIG.audio.stretchSmoothSeconds,
       );
     }
   }
@@ -123,8 +120,8 @@ export class AudioEngine {
   /** Smoothly adjust master output gain in `[0, 1]`. */
   setMasterVolume(gain: number): void {
     this.volume = Math.max(0, Math.min(1, gain));
-    if (this.ctx && this.masterGain) {
-      this.masterGain.gain.setTargetAtTime(
+    if (this.ctx && this.graph) {
+      this.graph.masterGain.gain.setTargetAtTime(
         this.volume,
         this.ctx.currentTime,
         CONFIG.audio.stretchSmoothSeconds,
@@ -132,11 +129,23 @@ export class AudioEngine {
     }
   }
 
-  /** Smoothly adjust procedural reverb wet send mix in `[0, 1]`. */
+  /** Smoothly adjust parallel body resonance wet mix in `[0, 1]`. */
+  setBodyMix(mix: number): void {
+    this.bodyMix = Math.max(0, Math.min(1, mix));
+    if (this.ctx && this.graph) {
+      this.graph.bodyWetGain.gain.setTargetAtTime(
+        this.bodyMix,
+        this.ctx.currentTime,
+        CONFIG.audio.stretchSmoothSeconds,
+      );
+    }
+  }
+
+  /** Smoothly adjust parallel room reverb wet send mix in `[0, 1]`. */
   setReverbMix(mix: number): void {
     this.reverbMix = Math.max(0, Math.min(1, mix));
-    if (this.ctx && this.wetGain) {
-      this.wetGain.gain.setTargetAtTime(
+    if (this.ctx && this.graph) {
+      this.graph.reverbWetGain.gain.setTargetAtTime(
         this.reverbMix,
         this.ctx.currentTime,
         CONFIG.audio.stretchSmoothSeconds,
@@ -150,12 +159,12 @@ export class AudioEngine {
    */
   acquireRecordingAudioStream(micStream: MediaStream | null = null): MediaStream | null {
     const ctx = this.ctx;
-    if (!ctx || !this.masterGain) {
+    if (!ctx || !this.graph) {
       return null;
     }
     if (!this.recordDest && typeof ctx.createMediaStreamDestination === 'function') {
       this.recordDest = ctx.createMediaStreamDestination();
-      this.masterGain.connect(this.recordDest);
+      this.graph.masterGain.connect(this.recordDest);
     }
     this.releaseRecordingMicSource();
     if (this.recordDest && micStream && micStream.getAudioTracks().length > 0) {
@@ -178,84 +187,12 @@ export class AudioEngine {
     }
     this.releaseRecordingMicSource();
     this.recordDest?.disconnect();
-    this.dryBus?.disconnect();
-    this.bodyLow?.disconnect();
-    this.bodyHigh?.disconnect();
-    this.wetGain?.disconnect();
-    this.convolver?.disconnect();
-    this.sfxBus?.disconnect();
-    this.compressor?.disconnect();
-    this.masterGain?.disconnect();
+    this.graph?.dispose();
     void this.ctx.close();
 
     this.ctx = null;
-    this.masterGain = null;
-    this.dryBus = null;
-    this.bodyLow = null;
-    this.bodyHigh = null;
-    this.wetGain = null;
-    this.sfxBus = null;
-    this.compressor = null;
-    this.convolver = null;
+    this.graph = null;
     this.recordDest = null;
     this.suspendedForHidden = false;
-  }
-
-  private initGraph(ctx: AudioContext): void {
-    const dryBus = ctx.createGain();
-    const wetGain = ctx.createGain();
-    const sfxBus = ctx.createGain();
-    const convolver = ctx.createConvolver();
-    const compressor = ctx.createDynamicsCompressor();
-    const masterGain = ctx.createGain();
-
-    wetGain.gain.value = this.reverbMix;
-    sfxBus.gain.value = this.sfxMuted ? 0 : 1;
-    convolver.buffer = buildImpulseResponse(ctx, CONFIG.audio.reverbSeconds);
-
-    compressor.threshold.value = CONFIG.audio.compressorThresholdDb;
-    compressor.knee.value = COMPRESSOR_KNEE_DB;
-    compressor.ratio.value = CONFIG.audio.compressorRatio;
-    compressor.attack.value = COMPRESSOR_ATTACK_S;
-    compressor.release.value = COMPRESSOR_RELEASE_S;
-    masterGain.gain.value = this.volume;
-
-    // Warm acoustic guitar body resonance (~100 Hz and ~200 Hz, +3 dB, Q 2) before reverb split.
-    let preReverbOut: AudioNode = dryBus;
-    if (typeof ctx.createBiquadFilter === 'function') {
-      const low = ctx.createBiquadFilter();
-      low.type = 'peaking';
-      low.frequency.value = BODY_LOW_HZ;
-      low.Q.value = BODY_FILTER_Q;
-      low.gain.value = CONFIG.audio.bodyGainDb;
-
-      const high = ctx.createBiquadFilter();
-      high.type = 'peaking';
-      high.frequency.value = BODY_HIGH_HZ;
-      high.Q.value = BODY_FILTER_Q;
-      high.gain.value = CONFIG.audio.bodyGainDb;
-
-      dryBus.connect(low);
-      low.connect(high);
-      preReverbOut = high;
-      this.bodyLow = low;
-      this.bodyHigh = high;
-    }
-
-    preReverbOut.connect(sfxBus);
-    preReverbOut.connect(convolver);
-    convolver.connect(wetGain);
-    wetGain.connect(sfxBus);
-    sfxBus.connect(compressor);
-    compressor.connect(masterGain);
-    masterGain.connect(ctx.destination);
-
-    this.ctx = ctx;
-    this.dryBus = dryBus;
-    this.wetGain = wetGain;
-    this.sfxBus = sfxBus;
-    this.convolver = convolver;
-    this.compressor = compressor;
-    this.masterGain = masterGain;
   }
 }

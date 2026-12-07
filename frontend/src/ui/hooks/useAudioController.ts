@@ -7,6 +7,7 @@ import { CONFIG } from '@/core/config';
 import type { Line } from '@/core/types';
 import { MicSource } from '@/input/micSource';
 import { SpeechCommandController, type VoiceCommand } from '@/input/speechCommands';
+import type { LineIntersection } from '@/scene/intersections';
 import type { PluckEvent } from '@/scene/pluck';
 import { useSceneStore } from '@/scene/sceneStore';
 import { useAudioStore } from '@/ui/hooks/useAudioStore';
@@ -22,9 +23,11 @@ export interface AudioController {
   readonly detachInputAudio: () => void;
   readonly acquireRecordingAudio: () => Promise<MediaStream | null>;
   readonly releaseRecordingAudio: () => void;
+  readonly playSoundCheck: () => void;
   readonly stepAudioFrame: (
     lines: readonly Line[],
     liveLine: CommittedLineEndpoints | null,
+    intersections: readonly LineIntersection[],
     plucks: readonly PluckEvent[],
     commits: readonly Line[],
     dtSeconds: number,
@@ -72,7 +75,11 @@ export function useAudioController(
     engine.setReverbMix(s.reverbMix);
     sfx.setDroneGain(s.droneGain);
     const ctx = await engine.resume();
-    useAudioStore.getState().setAudioReady(ctx !== null && engine.isReady());
+    const ready = ctx !== null && engine.isReady();
+    useAudioStore.getState().setAudioReady(ready);
+    if (ready) {
+      sfx.warmCacheInIdle();
+    }
   }, [ensureNodes]);
 
   useEffect(() => {
@@ -180,6 +187,7 @@ export function useAudioController(
     (
       lines: readonly Line[],
       liveLine: CommittedLineEndpoints | null,
+      intersections: readonly LineIntersection[],
       plucks: readonly PluckEvent[],
       commits: readonly Line[],
       dtSeconds: number,
@@ -191,9 +199,11 @@ export function useAudioController(
           sfxRef.current,
           lines,
           liveLine,
+          intersections,
           plucks,
           commits,
           dtSeconds,
+          nowMs,
           strumStaggerMs,
           pluckEnabled,
         );
@@ -220,6 +230,12 @@ export function useAudioController(
   const releaseRecordingAudio = useCallback((): void => {
     engineRef.current?.releaseRecordingMicSource();
   }, []);
+
+  const playSoundCheck = useCallback((): void => {
+    void unlockAudio().then(() => {
+      sfxRef.current?.playSoundCheck();
+    });
+  }, [unlockAudio]);
 
   useEffect(() => {
     const onVisibilityChange = (): void => {
@@ -248,6 +264,7 @@ export function useAudioController(
     detachInputAudio,
     acquireRecordingAudio,
     releaseRecordingAudio,
+    playSoundCheck,
     stepAudioFrame,
   };
 }
